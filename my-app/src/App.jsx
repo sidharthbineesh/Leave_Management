@@ -14,18 +14,18 @@ function App() {
   const [activeTab, setActiveTab] = useState("approvals");
 
   useEffect(() => {
-    if (sessionChecking) {
-      return (
-        <main className="app-shell">
-          <div className="session-loading">
-            Restoring your session...</div>
-        </main>);
-    }
     if (token && !currentUser) {
       dispatch(fetchCurrentUser());
     }
   }, [dispatch, token, currentUser]);
 
+  if (sessionChecking) {
+    return (
+      <main className="app-shell">
+        <div className="session-loading">
+          Restoring your session...</div>
+      </main>);
+  }
   if (!currentUser) {
     return (
       <main className="app-shell">
