@@ -9,3 +9,5 @@ db = client[DB_NAME]
 
 users_collection = db["users"]
 leaves_collection = db["leaves"]
+balances_collection=db["leave_balances"]
+audit_collection= db["audit_logs"]
