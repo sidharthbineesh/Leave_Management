@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { applyLeave, clearLeaveError, logout } from "../store/leaveSlice";
+import { applyLeave, cancelLeave, clearLeaveError, logout } from "../store/leaveSlice";
 
 function Dashboard() {
     const dispatch = useDispatch();
@@ -9,27 +9,26 @@ function Dashboard() {
     );
 
     const [isFormOpen, setIsFormOpen] = useState(false);
-    const [leaveType, setLeaveType] = useState("Sick Leave");
+    const [leaveType, setLeaveType] = useState("Casual Leave");
     const [startDate, setStartDate] = useState("");
     const [days, setDays] = useState(1);
     const [reason, setReason] = useState("");
 
     if (!employee) return null;
 
-    const sickRemaining = employee.sickLeaveQuota - employee.sickLeavesTaken;
-    const casualRemaining =
-        employee.casualLeaveQuota - employee.casualLeavesTaken;
-    const totalFixed = employee.sickLeaveQuota + employee.casualLeaveQuota;
+    const sickRemaining = employee.sickAvailable;
+    const casualRemaining = employee.casualAvailable;
+    const totalFixed = employee.sickEntitlement + employee.casualEntitlement;
     const totalRemaining = sickRemaining + casualRemaining;
     const noLeavesLeft = totalRemaining <= 0;
 
     const selectedPoolRemaining =
-        leaveType === "Sick Leave" ? sickRemaining : casualRemaining;
+        leaveType === "Casual Leave" ? casualRemaining : sickRemaining;
 
     const handleOpenForm = () => {
         if (noLeavesLeft) return;
         dispatch(clearLeaveError());
-        setLeaveType(sickRemaining > 0 ? "Sick Leave" : "Casual Leave");
+        setLeaveType(casualRemaining > 0 ? "Casual Leave" : "Sick Leave");
         setStartDate("");
         setDays(1);
         setReason("");
@@ -47,7 +46,6 @@ function Dashboard() {
         try {
             await dispatch(
                 applyLeave({
-                    employeeId: employee.id,
                     leaveType,
                     startDate,
                     days: requestedDays,
@@ -60,14 +58,18 @@ function Dashboard() {
 
         }
     };
+    const history = employee.leaveHistory || [];
 
     return (
         <div className="dashboard-page">
             <header className="dashboard-header">
                 <div>
-                    <h1>Welcome, {employee.name}</h1>
+                    <div className="title-row">
+                        <h1>Welcome, {employee.name}</h1>
+                        <span className="role-badge">{employee.role}</span>
+                    </div>
                     <p className="subtitle">
-                        {employee.id} • {employee.email}
+                        {employee.id} • {employee.email} • Leave Year {employee.year}
                     </p>
                 </div>
                 <button
@@ -81,31 +83,35 @@ function Dashboard() {
 
             <section className="summary-grid">
                 <div className="summary-card">
-                    <span className="card-label">Total Fixed Leaves</span>
+                    <span className="card-label">Annual Entitlement ({employee.year})</span>
                     <strong className="card-value">{totalFixed}</strong>
                     <span className="card-meta">
-                        {employee.sickLeaveQuota} Sick + {employee.casualLeaveQuota} Casual
+                        {employee.casualEntitlement} Casual + {employee.sickEntitlement} Sick
                     </span>
                 </div>
 
                 <div className="summary-card">
-                    <span className="card-label">Sick Leaves Taken</span>
+                    <span className="card-label">Casual Leave</span>
                     <strong className="card-value">
-                        {employee.sickLeavesTaken} / {employee.sickLeaveQuota}
+                        {employee.casualApproved} / {employee.casualEntitlement}
                     </strong>
-                    <span className="card-meta">{sickRemaining} remaining</span>
+                    <span className="card-meta">
+                        {employee.casualPending} pending • {casualRemaining} available
+                    </span>
                 </div>
 
                 <div className="summary-card">
-                    <span className="card-label">Casual Leaves Taken</span>
+                    <span className="card-label">Sick Leave</span>
                     <strong className="card-value">
-                        {employee.casualLeavesTaken} / {employee.casualLeaveQuota}
+                        {employee.sickApproved} / {employee.sickEntitlement}
                     </strong>
-                    <span className="card-meta">{casualRemaining} remaining</span>
+                    <span className="card-meta">
+                        {employee.sickPending} pending • {sickRemaining} available
+                    </span>
                 </div>
 
                 <div className="summary-card">
-                    <span className="card-label">Total Leaves Remaining</span>
+                    <span className="card-label">Total Available</span>
                     <strong className="card-value">{totalRemaining}</strong>
                     <span className="card-meta">
                         {noLeavesLeft ? "No leaves available" : "Available to apply"}
@@ -125,7 +131,12 @@ function Dashboard() {
                     </button>
                     {noLeavesLeft && (
                         <span className="no-leaves-note">
-                            You have used all your allocated leaves and cannot apply for more.
+                            You have used or reserved all allocated leaves for {employee.year}.
+                        </span>
+                    )}
+                    {!noLeavesLeft && employee.role === "admin" && (
+                        <span className="info-note">
+                            Admin leave requests are auto-approved immediately.
                         </span>
                     )}
                 </div>
@@ -142,11 +153,11 @@ function Dashboard() {
                                     value={leaveType}
                                     onChange={(e) => setLeaveType(e.target.value)}
                                 >
-                                    <option value="Sick Leave" disabled={sickRemaining <= 0}>
-                                        Sick Leave ({sickRemaining} left)
-                                    </option>
                                     <option value="Casual Leave" disabled={casualRemaining <= 0}>
-                                        Casual Leave ({casualRemaining} left)
+                                        Casual Leave ({casualRemaining} available)
+                                    </option>
+                                    <option value="Sick Leave" disabled={sickRemaining <= 0}>
+                                        Sick Leave ({sickRemaining} available)
                                     </option>
                                 </select>
                             </div>
@@ -191,7 +202,11 @@ function Dashboard() {
                         {leaveError && <p className="error-message">{leaveError}</p>}
 
                         <div className="form-actions">
-                            <button type="submit" className="btn-primary" disabled={leaveLoading}>
+                            <button
+                                type="submit"
+                                className="btn-primary"
+                                disabled={leaveLoading}
+                            >
                                 {leaveLoading ? "Submitting..." : "Submit Request"}
                             </button>
                             <button
@@ -207,18 +222,41 @@ function Dashboard() {
             </section>
 
             <section className="history-section">
-                <h2>Leave History</h2>
-                {employee.leaveHistory.length === 0 ? (
-                    <p className="empty-history">No leaves taken yet.</p>
+                <h2>My Leave History ({employee.year})</h2>
+                {history.length === 0 ? (
+                    <p className="empty-history">No leaves requested yet.</p>
                 ) : (
                     <ul className="history-list">
-                        {employee.leaveHistory.map((item) => (
+                        {history.map((item) => (
                             <li key={item.id} className="history-item">
                                 <div>
-                                    <strong>{item.leaveType}</strong> • {item.days} day(s)
+                                    <div className="history-title-row">
+                                        <strong>{item.leaveType}</strong> • {item.days} day(s)
+                                        <span
+                                            className={`status-badge status-${item.status.toLowerCase()}`}
+                                        >
+                                            {item.status}
+                                        </span>
+                                    </div>
                                     <p className="history-reason">{item.reason}</p>
+                                    {item.reviewComment && (
+                                        <p className="history-note">Note: {item.reviewComment}</p>
+                                    )}
                                 </div>
-                                <span className="history-date">{item.startDate}</span>
+
+                                <div className="history-right">
+                                    <span className="history-date">{item.startDate}</span>
+                                    {item.status === "Pending" && (
+                                        <button
+                                            type="button"
+                                            className="btn-cancel-sm"
+                                            disabled={leaveLoading}
+                                            onClick={() => dispatch(cancelLeave(item.id))}
+                                        >
+                                            Cancel
+                                        </button>
+                                    )}
+                                </div>
                             </li>
                         ))}
                     </ul>

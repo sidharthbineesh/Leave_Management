@@ -1,9 +1,15 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 const API_BASE_URL = "http://127.0.0.1:8000/api";
+const TOKEN_KEY = "leave_mgmt_token";
 
-async function requestJson(url, options = {}) {
+async function requestJson(url, { token, headers, ...options } = {}) {
+    const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
     const response = await fetch(url, {
-        headers: { "Content-Type": "application/json" },
+        headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+            ...headers,
+        },
         ...options,
     });
 
@@ -22,7 +28,8 @@ export const loginUser = createAsyncThunk(
                 method: "POST",
                 body: JSON.stringify({ email, password }),
             });
-            return data.user;
+            localStorage.setItem(TOKEN_KEY, data.token);
+            return data;
         }
         catch (err) {
             return rejectWithValue(err.message || "Unable to connect to server.");
@@ -30,17 +37,35 @@ export const loginUser = createAsyncThunk(
     }
 );
 
+
+export const fetchCurrentUser = createAsyncThunk(
+    "leaves/fetchCurrentUser",
+    async (_, { getState, rejectWithValue }) => {
+        const token = getState().leaves.token;
+        if (!token) return rejectWithValue("No session token.");
+        try {
+            const data = await requestJson(`${API_BASE_URL}/me`, { token });
+            return data.user;
+        }
+        catch (err) {
+            localStorage.removeItem(TOKEN_KEY);
+            return rejectWithValue(err.message || "Session expired");
+        }
+    }
+);
+
 export const applyLeave = createAsyncThunk(
     "leaves/applyLeave",
     async (
-        { employeeId, leaveType, startDate, days, reason },
-        { rejectWithValue }
+        { leaveType, startDate, days, reason },
+        { getState, rejectWithValue }
     ) => {
         try {
+            const token = getState().leaves.token;
             const data = await requestJson(`${API_BASE_URL}/leaves`, {
                 method: "POST",
+                token,
                 body: JSON.stringify({
-                    employeeId,
                     leaveType,
                     startDate,
                     days: Number(days),
@@ -55,30 +80,101 @@ export const applyLeave = createAsyncThunk(
     }
 );
 
-export const fetchAdminOverview = createAsyncThunk(
-    "leaves/fetchAdminOverview",
-    async (adminId, { rejectWithValue }) => {
+
+export const cancelLeave = createAsyncThunk(
+    "leaves/cancelLeave",
+    async (leaveId, { getState, rejectWithValue }) => {
         try {
-            return await requestJson(
-                `${API_BASE_URL}/admin/leaves?adminId=${encodeURIComponent(adminId)}`
-            );
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/leaves/${encodeURIComponent(leaveId)}/cancel`, {
+                method: "POST",
+                token,
+            });
+            return data.user;
         }
         catch (err) {
-            return rejectWithValue(err.message || "Unable to load admin leave data.");
+            return rejectWithValue(err.message || "Unable to cancel leave request");
         }
     }
 );
 
+
+export const fetchApprovalsOverview = createAsyncThunk(
+    "leaves/fetchApprovalsOverview",
+    async (_, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(
+                `${API_BASE_URL}/approvals`, { token }
+            );
+        }
+        catch (err) {
+            return rejectWithValue(err.message || "Unable to load approvals.");
+        }
+    }
+);
+
+export const reviewLeave = createAsyncThunk(
+    "leaves/reviewLeave",
+    async ({ leaveId, decision, comment = "" }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(
+                `${API_BASE_URL}/approvals/${encodeURIComponent(leaveId)}`, {
+                method: "PATCH",
+                token,
+                body: JSON.stringify({ decision, comment }),
+            }
+            );
+        }
+        catch (err) {
+            return rejectWithValue(err.message || "Unable to review leave request.");
+        }
+    }
+);
+
+export const markEmployeeLeave = createAsyncThunk(
+    "leaves/markEmployeeLeave",
+    async ({ employeeId, leaveType, startDate, days, reason }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(
+                `${API_BASE_URL}/approvals/mark`, {
+                method: "POST",
+                token,
+                body: JSON.stringify({
+                    employeeId,
+                    leaveType,
+                    startDate,
+                    days: Number(days),
+                    reason,
+                }),
+            }
+            );
+        }
+        catch (err) {
+            return rejectWithValue(err.message || "Unable to mark employee leave.");
+        }
+    }
+);
+
+
+
 const initialState = {
+    token: localStorage.getItem(TOKEN_KEY) || null,
     currentUser: null,
-    adminEmployees: [],
-    adminLeaves: [],
+    sessionChecking: Boolean(localStorage.getItem(TOKEN_KEY)),
+    approvalEmployees: [],
+    approvalLeaves: [],
     authLoading: false,
     leaveLoading: false,
-    adminLoading: false,
+    approvalsLoading: false,
+    reviewingId: null,
+    markLoading: false,
     loginError: null,
     leaveError: null,
-    adminError: null,
+    approvalsError: null,
+    markError: null,
 };
 
 const leaveSlice = createSlice({
@@ -86,15 +182,22 @@ const leaveSlice = createSlice({
     initialState,
     reducers: {
         logout: (state) => {
+            localStorage.removeItem(TOKEN_KEY);
+            state.token = null;
             state.currentUser = null;
-            state.adminEmployees = [];
-            state.adminLeaves = [];
+            state.sessionChecking = false;
+            state.approvalEmployees = [];
+            state.approvalLeaves = [];
             state.loginError = null;
             state.leaveError = null;
-            state.adminError = null;
+            state.approvalsError = null;
+            state.markError = null;
         },
         clearLeaveError: (state) => {
             state.leaveError = null;
+        },
+        clearMarkError: (state) => {
+            state.markError = null;
         },
     },
     extraReducers: (builder) => {
@@ -105,13 +208,26 @@ const leaveSlice = createSlice({
             })
             .addCase(loginUser.fulfilled, (state, action) => {
                 state.authLoading = false;
-                state.currentUser = action.payload;
+                state.token = action.payload.token;
+                state.currentUser = action.payload.user;
                 state.loginError = null;
                 state.leaveError = null;
             })
             .addCase(loginUser.rejected, (state, action) => {
                 state.authLoading = false;
                 state.loginError = action.payload || "Invalid email or password.";
+            })
+            .addCase(fetchCurrentUser.pending, (state) => {
+                state.sessionChecking = true;
+            })
+            .addCase(fetchCurrentUser.fulfilled, (state, action) => {
+                state.sessionChecking = false;
+                state.currentUser = action.payload;
+            })
+            .addCase(fetchCurrentUser.rejected, (state) => {
+                state.sessionChecking = false;
+                state.token = null;
+                state.currentUser = null;
             })
             .addCase(applyLeave.pending, (state) => {
                 state.leaveLoading = true;
@@ -126,23 +242,70 @@ const leaveSlice = createSlice({
                 state.leaveLoading = false;
                 state.leaveError = action.payload || "Failed to apply for leave.";
             })
-            .addCase(fetchAdminOverview.pending, (state) => {
-                state.adminLoading = true;
-                state.adminError = null;
+            .addCase(cancelLeave.pending, (state) => {
+                state.leaveLoading = true;
+                state.leaveError = null;
             })
-            .addCase(fetchAdminOverview.fulfilled, (state, action) => {
-                state.adminLoading = false;
-                state.adminEmployees = action.payload.employees || [];
-                state.adminLeaves = action.payload.leaves || [];
-                state.adminError = null;
+            .addCase(cancelLeave.fulfilled, (state, action) => {
+                state.leaveLoading = false;
+                state.currentUser = action.payload;
+                state.leaveError = null;
             })
-            .addCase(fetchAdminOverview.rejected, (state, action) => {
-                state.adminLoading = false;
-                state.adminError = action.payload || "Failed to load admin overview.";
+            .addCase(cancelLeave.rejected, (state, action) => {
+                state.leaveLoading = false;
+                state.leaveError = action.payload || "Failed to cancel leave.";
+            })
+            .addCase(fetchApprovalsOverview.pending, (state) => {
+                state.approvalsLoading = true;
+                state.approvalsError = null;
+            })
+            .addCase(fetchApprovalsOverview.fulfilled, (state, action) => {
+                state.approvalsLoading = false;
+                state.approvalEmployees = action.payload.employees || [];
+                state.approvalLeaves = action.payload.leaves || [];
+                state.approvalsError = null;
+            })
+            .addCase(fetchApprovalsOverview.rejected, (state, action) => {
+                state.approvalsLoading = false;
+                state.approvalsError = action.payload || "Failed to load approvals.";
+            })
+            .addCase(reviewLeave.pending, (state, action) => {
+                state.reviewingId = action.meta.arg.leaveId;
+                state.approvalsError = null;
+            })
+            .addCase(reviewLeave.fulfilled, (state, action) => {
+                state.reviewingId = null;
+                const { leave, employee } = action.payload;
+                state.approvalLeaves = state.approvalLeaves.map((item) =>
+                    item.id === leave.id ? leave : item
+                );
+                state.approvalEmployees = state.approvalEmployees.map((emp) =>
+                    emp.id === employee.id ? employee : emp
+                );
+            })
+            .addCase(reviewLeave.rejected, (state, action) => {
+                state.reviewingId = null;
+                state.approvalsError = action.payload || "Failed to review leave.";
+            })
+            .addCase(markEmployeeLeave.pending, (state) => {
+                state.markLoading = true;
+                state.markError = null;
+            })
+            .addCase(markEmployeeLeave.fulfilled, (state, action) => {
+                state.markLoading = false;
+                const { leave, employee } = action.payload;
+                state.approvalLeaves.unshift(leave);
+                state.approvalEmployees = state.approvalEmployees.map((emp) =>
+                    emp.id === employee.id ? employee : emp
+                );
+            })
+            .addCase(markEmployeeLeave.rejected, (state, action) => {
+                state.markLoading = false;
+                state.markError = action.payload || "Failed to mark employee leave.";
             });
     },
 });
 
-export const { logout, clearLeaveError } = leaveSlice.actions;
+export const { logout, clearLeaveError, clearMarkError } = leaveSlice.actions;
 
 export default leaveSlice.reducer;
