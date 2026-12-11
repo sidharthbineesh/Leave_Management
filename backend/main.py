@@ -1,10 +1,12 @@
 from datetime import datetime, timezone
-from fastapi import FastAPI, HTTPException, Depends, status
+from fastapi import FastAPI, HTTPException, Depends, status, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pymongo.errors import PyMongoError
 from pymongo import ReturnDocument
 from typing import Literal, Optional
+from db import holidays_collection, schedules_collection
+from calendar_utils import calculate_leave_days, get_effective_schedule
 
 from auth import (
     create_access_token,
@@ -43,8 +45,9 @@ class LoginRequest(BaseModel):
 class ApplyLeaveRequest(BaseModel):
     leaveType: Literal["Casual Leave", "Sick Leave"]
     startDate:str
-    days:int
+    endDate: str
     reason:str
+    includeWeekends: bool = False
 
 class ReviewLeaveRequest(BaseModel):
     decision:Literal["Approved", "Rejected"]
@@ -54,8 +57,24 @@ class MarkLeaveRequest(BaseModel):
     employeeId: str
     leaveType: Literal["Casual Leave", "Sick Leave"]
     startDate: str
-    days: int
+    endDate: str
     reason: str
+    includeWeekends: bool = False
+
+class HolidayCreateRequest(BaseModel):
+    date: str
+    name:str 
+
+class DateExceptionItem(BaseModel):
+    date:str
+    isWorking:bool
+    reason: Optional[str]=""
+
+class ScheduleUpsertRequest(BaseModel):
+    scope: Literal["org", "team", "employee"]
+    targetId: str
+    workingWeekdays:list[int]
+    dateExceptions:list[DateExceptionItem]= []
 
 def get_current_year()->int:
     return datetime.now(timezone.utc).year
@@ -103,6 +122,8 @@ def serialize_leave(doc: dict) -> dict:
         "employeeEmail": doc["employeeEmail"],
         "leaveType": doc["leaveType"],
         "startDate": doc["startDate"],
+        "endDate": doc.get("endDate",doc["startDate"]),
+        "countedDates": doc.get("countedDates", []),
         "days": doc["days"],
         "reason": doc["reason"],
         "status":doc.get("status", "Approved"),
@@ -127,6 +148,8 @@ def serialize_user(user_doc: dict, year:int, include_history: bool = True) -> di
         "name": user_doc["name"],
         "email": user_doc["email"],
         "role": user_doc.get("role", "employee"),
+        "team": user_doc.get("team", ""),
+        "workingWeekdays": get_effective_schedule(user_doc)["workingWeekdays"],
         "year": year,
         "casualEntitlement": bal["casualEntitlement"],
         "casualApproved": bal["casualApproved"],
@@ -184,16 +207,13 @@ def create_leave_record(
     actor_user: dict,
     leave_type:str,
     start_date:str,
-    days:int,
+    end_date:str,
     reason:str,
     auto_approve:bool,
     audit_action:str,
+    include_weekends:bool = False,
     review_comment: str = "",
 ) ->dict:
-    if days<=0:
-        raise HTTPException(
-            status_code=400, detail= "Please enter at least 1 leave day."
-        )
     
     start_date_clean= start_date.strip()
     reason_clean=reason.strip()
@@ -201,17 +221,14 @@ def create_leave_record(
         raise HTTPException(status_code=400, detail="Start date is required.")
     if not reason_clean:
         raise HTTPException(status_code=400, detail="Reason is required.")
+    calc = calculate_leave_days(start_date, end_date, target_user, include_weekends)
     
     current_year= get_current_year()
-    try:
-        leave_year=datetime.strptime(start_date_clean, "%Y-%m-%d").year
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid start date format.")
-
-    if leave_year!=current_year:
+    if calc["year"]!=current_year:
         raise HTTPException(
             status_code=400, detail=f"Leave requests must be within the active calendar year ({current_year}).",
         )
+    days=calc["days"]
     
     emp_id = target_user["empId"]
     get_or_create_balance(emp_id, current_year)
@@ -261,6 +278,8 @@ def create_leave_record(
         "employeeEmail": target_user["email"],
         "leaveType": leave_type,
         "startDate": start_date_clean,
+        "endDate": end_date.strip(),
+        "countedDates": calc["countedDates"],
         "days": days,
         "reason": reason_clean,
         "status": status,
@@ -286,7 +305,8 @@ def apply_leave(payload: ApplyLeaveRequest, current_user: dict = Depends(get_cur
         actor_user= current_user,
         leave_type=payload.leaveType,
         start_date= payload.startDate,
-        days= payload.days,
+        end_date=payload.endDate,
+        include_weekends=payload.includeWeekends,
         reason=payload.reason,
         auto_approve=is_admin,
         audit_action="APPLY_LEAVE",
@@ -399,7 +419,8 @@ def mark_employee_leave(
         actor_user=current_user,
         leave_type=payload.leaveType,
         start_date=payload.startDate,
-        days=payload.days,
+        end_date=payload.endDate,
+        include_weekends=payload.includeWeekends,
         reason=payload.reason,
         auto_approve=True,
         audit_action="MARK_LEAVE",
@@ -480,3 +501,159 @@ def review_leave(
             target_user, updated_leave["year"], include_history=False
         ),
     }
+
+@app.get("/api/calendar/preview")
+def preview_leave_days(
+    startDate: str= Query(...),
+    endDate: str= Query(...),
+    includeWeekends: bool= Query(False),
+    employeeId: Optional[str]= Query(None),
+    current_user: dict= Depends(get_current_user),
+):
+    target_user=current_user
+    if employeeId and current_user.get("role") in ("manager","admin"):
+        found= users_collection.find_one({"empId": employeeId, "isActive": True})
+        if not found:
+            raise HTTPException(status_code=404, detail="Employee not found.")
+        target_user=found
+    return calculate_leave_days(
+        startDate,endDate,target_user,include_weekends=includeWeekends
+    )
+
+@app.get("/api/calendar")
+def get_organization_calendar(
+    year: Optional[int]= Query(None),
+    current_user: dict= Depends(get_current_user),
+):
+    target_year= year or get_current_year()
+    holidays=list(
+        holidays_collection.find({"year": target_year}, {"_id": 0}).sort("date",1)
+    )
+    approved_leaves= list(
+        leaves_collection.find(
+            {"year": target_year, "status": "Approved"}
+        ).sort("startDate",1)
+    )
+    schedule= get_effective_schedule(current_user)
+    return {
+        "year": target_year,
+        "holidays": holidays,
+        "approvedLeaves": [serialize_leave(doc) for doc in approved_leaves],
+        "mySchedule": schedule,
+    }
+
+@app.get("/api/admin/holidays")
+def list_holidays(
+    current_user: dict= Depends(require_roles("admin")),
+):
+    docs= list(holidays_collection.find({},{"_id":0}).sort("date",1))
+    return {"holidays": docs}
+
+@app.post("/api/admin/holidays")
+def add_holiday(
+    payload:HolidayCreateRequest,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    date_clean= payload.date.strip()
+    name_clean= payload.name.strip()
+    if not name_clean:
+        raise HTTPException(status_code= 400, detail="Holiday name is required.")
+    try:
+        holiday_year= datetime.strptime(date_clean, "%Y-%m-%d").year
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Date must be YYYY-MM-DD.")
+    
+    if holidays_collection.find_one({"date": date_clean}):
+        raise HTTPException(status_code=400, detail="Holiday already exists on this date.")
+
+    doc = {
+        "holidayId": f"HOL-{int(datetime.now(timezone.utc).timestamp() * 1000)}",
+        "date": date_clean,
+        "name": name_clean,
+        "year": holiday_year,
+    }
+    holidays_collection.insert_one(doc)
+    log_audit(current_user["empId"], "ADD_HOLIDAY", doc["holidayId"], f"{date_clean} {name_clean}")
+    doc.pop("_id", None)
+    return {"holiday": doc}
+
+@app.delete("/api/admin/holidays/{holiday_id}")
+def delete_holiday(
+    holiday_id: str,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    deleted = holidays_collection.find_one_and_delete({"holidayId": holiday_id})
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Holiday not found.")
+    log_audit(current_user["empId"], "DELETE_HOLIDAY", holiday_id, deleted["date"])
+    return {"deleted": holiday_id}
+
+@app.get("/api/admin/schedules")
+def list_schedules(
+    current_user: dict = Depends(require_roles("admin")),
+):
+    docs = list(schedules_collection.find({}, {"_id": 0}))
+    users = list(
+        users_collection.find(
+            {"isActive": True},
+            {"_id": 0, "empId": 1, "name": 1, "team": 1, "role": 1},
+        ).sort("empId", 1)
+    )
+    return {"schedules": docs, "users": users}
+
+@app.put("/api/admin/schedules")
+def upsert_schedule(
+    payload: ScheduleUpsertRequest,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    target_clean = payload.targetId.strip()
+    if payload.scope == "org":
+        target_clean = "default"
+    elif not target_clean:
+        raise HTTPException(status_code=400, detail="Target ID is required.")
+
+    valid_days = sorted({d for d in payload.workingWeekdays if 0 <= d <= 6})
+    if not valid_days:
+        raise HTTPException(
+            status_code=400, detail="Select at least one working weekday."
+        )
+
+    cleaned_exceptions = []
+    for exc in payload.dateExceptions:
+        date_str = exc.date.strip()
+        try:
+            datetime.strptime(date_str, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail=f"Invalid exception date: {date_str}"
+            )
+        cleaned_exceptions.append(
+            {
+                "date": date_str,
+                "isWorking": bool(exc.isWorking),
+                "reason": (exc.reason or "").strip(),
+            }
+        )
+
+    schedules_collection.update_one(
+        {"scope": payload.scope, "targetId": target_clean},
+        {
+            "$set": {
+                "scope": payload.scope,
+                "targetId": target_clean,
+                "workingWeekdays": valid_days,
+                "dateExceptions": cleaned_exceptions,
+            }
+        },
+        upsert=True,
+    )
+    log_audit(
+        current_user["empId"],
+        "UPDATE_SCHEDULE",
+        f"{payload.scope}:{target_clean}",
+        f"Weekdays={valid_days}, exceptions={len(cleaned_exceptions)}",
+    )
+    updated = schedules_collection.find_one(
+        {"scope": payload.scope, "targetId": target_clean}, {"_id": 0}
+    )
+    return {"schedule": updated}

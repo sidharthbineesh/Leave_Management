@@ -5,6 +5,8 @@ from db import (
     balances_collection,
     leaves_collection,
     users_collection,
+    holidays_collection,
+    schedules_collection,
 )
 
 CURRENT_YEAR = 2026
@@ -17,6 +19,7 @@ SEED_USERS = [
         "passwordHash": hash_password("admin123"),
         "role": "admin",
         "isActive": True,
+        "team": "HR",
     },
     {
         "empId": "MGR001",
@@ -25,6 +28,7 @@ SEED_USERS = [
         "passwordHash": hash_password("manager123"),
         "role": "manager",
         "isActive": True,
+        "team": "Operations",
     },
     {
         "empId": "EMP001",
@@ -33,6 +37,7 @@ SEED_USERS = [
         "passwordHash": hash_password("password123"),
         "role": "employee",
         "isActive": True,
+        "team": "Operations",
     },
     {
         "empId": "EMP002",
@@ -41,6 +46,7 @@ SEED_USERS = [
         "passwordHash": hash_password("password123"),
         "role": "employee",
         "isActive": True,
+        "team": "Engineering",
     },
     {
         "empId": "EMP003",
@@ -49,6 +55,7 @@ SEED_USERS = [
         "passwordHash": hash_password("password123"),
         "role": "employee",
         "isActive": True,
+        "team": "Engineering",
     },
 ]
 
@@ -129,6 +136,7 @@ SEED_LEAVES = [
         "employeeEmail": "john.doe@company.com",
         "leaveType": "Sick Leave",
         "startDate": "2026-10-12",
+        "endDate": "2026-10-13",
         "days": 2,
         "reason": "Seasonal fever",
         "status": "Approved",
@@ -144,6 +152,7 @@ SEED_LEAVES = [
         "employeeEmail": "john.doe@company.com",
         "leaveType": "Casual Leave",
         "startDate": "2026-11-04",
+        "endDate": "2026-11-06",
         "days": 3,
         "reason": "Family trip",
         "status": "Approved",
@@ -159,6 +168,7 @@ SEED_LEAVES = [
         "employeeEmail": "john.doe@company.com",
         "leaveType": "Casual Leave",
         "startDate": "2026-12-22",
+        "endDate": "2026-12-23",
         "days": 2,
         "reason": "Year-end travel",
         "status": "Pending",
@@ -174,6 +184,7 @@ SEED_LEAVES = [
         "employeeEmail": "manager@company.com",
         "leaveType": "Casual Leave",
         "startDate": "2026-09-10",
+        "endDate": "2026-09-11",
         "days": 2,
         "reason": "Personal break",
         "status": "Approved",
@@ -189,6 +200,7 @@ SEED_LEAVES = [
         "employeeEmail": "manager@company.com",
         "leaveType": "Sick Leave",
         "startDate": "2026-10-05",
+        "endDate": "2026-10-05",
         "days": 1,
         "reason": "Dental appointment",
         "status": "Approved",
@@ -204,6 +216,7 @@ SEED_LEAVES = [
         "employeeEmail": "jane.smith@company.com",
         "leaveType": "Sick Leave",
         "startDate": "2026-09-18",
+        "endDate": "2026-09-23",
         "days": 6,
         "reason": "Recovery from flu",
         "status": "Approved",
@@ -219,6 +232,7 @@ SEED_LEAVES = [
         "employeeEmail": "jane.smith@company.com",
         "leaveType": "Casual Leave",
         "startDate": "2026-11-20",
+        "endDate": "2026-11-23",
         "days": 4,
         "reason": "Personal errands",
         "status": "Approved",
@@ -234,6 +248,7 @@ SEED_LEAVES = [
         "employeeEmail": "alex.carter@company.com",
         "leaveType": "Sick Leave",
         "startDate": "2026-08-10",
+        "endDate": "2026-08-15",
         "days": 6,
         "reason": "Medical rest",
         "status": "Approved",
@@ -249,6 +264,7 @@ SEED_LEAVES = [
         "employeeEmail": "alex.carter@company.com",
         "leaveType": "Casual Leave",
         "startDate": "2026-10-01",
+        "endDate": "2026-10-11",
         "days": 12,
         "reason": "Annual vacation",
         "status": "Approved",
@@ -256,6 +272,28 @@ SEED_LEAVES = [
         "reviewedAt": datetime(2026, 9, 26, 9, 0, tzinfo=timezone.utc).isoformat(),
         "createdAt": datetime(2026, 9, 25, 14, 0, tzinfo=timezone.utc).isoformat(),
     },
+]
+
+SEED_SCHEDULES = [
+    {
+        "scope": "org",
+        "targetId": "default",
+        "workingWeekdays": [0, 1, 2, 3, 4],  # Mon-Fri
+        "dateExceptions": [],
+    },
+    {
+        "scope": "team",
+        "targetId": "Operations",
+        "workingWeekdays": [0, 1, 2, 3, 4, 5],  # Mon-Sat working
+        "dateExceptions": [],
+    },
+]
+
+SEED_HOLIDAYS = [
+    {"holidayId": "HOL-1", "date": f"{CURRENT_YEAR}-01-26", "name": "Republic Day", "year": CURRENT_YEAR},
+    {"holidayId": "HOL-2", "date": f"{CURRENT_YEAR}-08-15", "name": "Independence Day", "year": CURRENT_YEAR},
+    {"holidayId": "HOL-3", "date": f"{CURRENT_YEAR}-10-02", "name": "Gandhi Jayanti", "year": CURRENT_YEAR},
+    {"holidayId": "HOL-4", "date": f"{CURRENT_YEAR}-12-25", "name": "Christmas Day", "year": CURRENT_YEAR},
 ]
 
 
@@ -267,15 +305,22 @@ def seed_database():
     )
     leaves_collection.create_index([("employeeId", 1), ("year", 1)])
     audit_collection.create_index("createdAt")
+    schedules_collection.create_index([("scope", 1), ("targetId", 1)], unique=True)
+    holidays_collection.create_index("date", unique=True)
 
     users_collection.delete_many({})
     balances_collection.delete_many({})
     leaves_collection.delete_many({})
     audit_collection.delete_many({})
+    schedules_collection.delete_many({})
+    holidays_collection.delete_many({})
 
     users_collection.insert_many(SEED_USERS)
     balances_collection.insert_many(SEED_BALANCES)
     leaves_collection.insert_many(SEED_LEAVES)
+    schedules_collection.insert_many(SEED_SCHEDULES)
+    holidays_collection.insert_many(SEED_HOLIDAYS)
+
     print(
         f"Seeded {len(SEED_USERS)} users, {len(SEED_BALANCES)} yearly balances, "
         f"and {len(SEED_LEAVES)} leave records."
