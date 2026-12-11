@@ -57,7 +57,7 @@ export const fetchCurrentUser = createAsyncThunk(
 export const applyLeave = createAsyncThunk(
     "leaves/applyLeave",
     async (
-        { leaveType, startDate, endDate, includeWeekends = false, reason },
+        { leaveType, startDate, endDate, includeWeekends = false, reason, otherCategory = null },
         { getState, rejectWithValue }
     ) => {
         try {
@@ -71,6 +71,7 @@ export const applyLeave = createAsyncThunk(
                     endDate,
                     includeWeekends,
                     reason,
+                    otherCategory,
                 }),
             });
             return data.user;
@@ -136,7 +137,7 @@ export const reviewLeave = createAsyncThunk(
 
 export const markEmployeeLeave = createAsyncThunk(
     "leaves/markEmployeeLeave",
-    async ({ employeeId, leaveType, startDate, endDate, includeWeekends = false, reason }, { getState, rejectWithValue }) => {
+    async ({ employeeId, leaveType, startDate, endDate, includeWeekends = false, reason, otherCategory = null }, { getState, rejectWithValue }) => {
         try {
             const token = getState().leaves.token;
             return await requestJson(
@@ -150,6 +151,7 @@ export const markEmployeeLeave = createAsyncThunk(
                     endDate,
                     includeWeekends,
                     reason,
+                    otherCategory,
                 }),
             }
             );
@@ -278,6 +280,72 @@ export const saveSchedule = createAsyncThunk(
 );
 
 
+export const fetchPolicy = createAsyncThunk(
+    "leaves/fetchPolicy",
+    async (_, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/policies`, { token });
+            return data.policy;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load leave policy.");
+        }
+    }
+);
+
+export const updatePolicy = createAsyncThunk(
+    "leaves/updatePolicy",
+    async (
+        {
+            defaultCasualEntitlement,
+            defaultSickEntitlement,
+            defaultOtherEntitlement,
+            otherCategories,
+        },
+        { getState, rejectWithValue }
+    ) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/admin/policies`, {
+                method: "PUT",
+                token,
+                body: JSON.stringify({
+                    defaultCasualEntitlement: Number(defaultCasualEntitlement),
+                    defaultSickEntitlement: Number(defaultSickEntitlement),
+                    defaultOtherEntitlement: Number(defaultOtherEntitlement),
+                    otherCategories,
+                }),
+            });
+            return data.policy;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to update policy.");
+        }
+    }
+);
+
+export const updateEmployeeOtherEntitlement = createAsyncThunk(
+    "leaves/updateEmployeeOtherEntitlement",
+    async ({ empId, otherEntitlement }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(
+                `${API_BASE_URL}/admin/employees/${encodeURIComponent(empId)}/other-entitlement`,
+                {
+                    method: "PATCH",
+                    token,
+                    body: JSON.stringify({ otherEntitlement: Number(otherEntitlement) }),
+                }
+            );
+            return data.employee;
+        } catch (err) {
+            return rejectWithValue(
+                err.message || "Unable to update Other Leave entitlement."
+            );
+        }
+    }
+);
+
+
 const initialState = {
     token: localStorage.getItem(TOKEN_KEY) || null,
     currentUser: null,
@@ -303,6 +371,9 @@ const initialState = {
     scheduleUsers: [],
     configLoading: false,
     configError: null,
+    policy: null,
+    policyLoading: false,
+    policyError: null,
 };
 
 const leaveSlice = createSlice({
@@ -327,6 +398,8 @@ const leaveSlice = createSlice({
             state.adminSchedules = [];
             state.scheduleUsers = [];
             state.configError = null;
+            state.policy = null;
+            state.policyError = null;
         },
         clearLeaveError: (state) => {
             state.leaveError = null;
@@ -503,6 +576,40 @@ const leaveSlice = createSlice({
             })
             .addCase(saveSchedule.rejected, (state, action) => {
                 state.configError = action.payload || "Failed to save schedule.";
+            })
+            .addCase(fetchPolicy.fulfilled, (state, action) => {
+                state.policy = action.payload;
+                state.policyError = null;
+            })
+            .addCase(fetchPolicy.rejected, (state, action) => {
+                state.policyError = action.payload || "Failed to load policy.";
+            })
+            .addCase(updatePolicy.pending, (state) => {
+                state.policyLoading = true;
+                state.policyError = null;
+            })
+            .addCase(updatePolicy.fulfilled, (state, action) => {
+                state.policyLoading = false;
+                state.policy = action.payload;
+                state.policyError = null;
+            })
+            .addCase(updatePolicy.rejected, (state, action) => {
+                state.policyLoading = false;
+                state.policyError = action.payload || "Failed to update policy.";
+            })
+            .addCase(updateEmployeeOtherEntitlement.fulfilled, (state, action) => {
+                const updated = action.payload;
+                state.approvalEmployees = state.approvalEmployees.map((emp) =>
+                    emp.id === updated.id ? updated : emp
+                );
+                if (state.currentUser?.id === updated.id) {
+                    state.currentUser = { ...state.currentUser, ...updated };
+                }
+                state.policyError = null;
+            })
+            .addCase(updateEmployeeOtherEntitlement.rejected, (state, action) => {
+                state.policyError =
+                    action.payload || "Failed to update employee Other Leave quota.";
             });
     },
 });

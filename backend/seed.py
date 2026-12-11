@@ -8,6 +8,7 @@ from db import (
     users_collection,
     holidays_collection,
     schedules_collection,
+    policies_collection,
 )
 
 CURRENT_YEAR = 2026
@@ -30,6 +31,15 @@ SEED_USERS = [
         "role": "manager",
         "isActive": True,
         "team": "Operations",
+    },
+    {
+        "empId": "MGR002",
+        "name": "David Kim",
+        "email": "manager2@company.com",
+        "passwordHash": hash_password("manager123"),
+        "role": "manager",
+        "isActive": True,
+        "team": "Engineering",
     },
     {
         "empId": "EMP001",
@@ -72,6 +82,10 @@ SEED_BALANCES = [
         "sickApproved": 0,
         "sickPending": 0,
         "sickExpired": 0,
+        "otherEntitlement": 5,
+        "otherApproved": 0,
+        "otherPending": 0,
+        "otherExpired": 0,
         "isClosed": False,
     },
     {
@@ -85,6 +99,27 @@ SEED_BALANCES = [
         "sickApproved": 1,
         "sickPending": 0,
         "sickExpired": 0,
+        "otherEntitlement": 5,
+        "otherApproved": 0,
+        "otherPending": 0,
+        "otherExpired": 0,
+        "isClosed": False,
+    },
+    {
+        "employeeId": "MGR002",
+        "year": CURRENT_YEAR,
+        "casualEntitlement": 12,
+        "casualApproved": 0,
+        "casualPending": 0,
+        "casualExpired": 0,
+        "sickEntitlement": 6,
+        "sickApproved": 0,
+        "sickPending": 0,
+        "sickExpired": 0,
+        "otherEntitlement": 5,
+        "otherApproved": 0,
+        "otherPending": 0,
+        "otherExpired": 0,
         "isClosed": False,
     },
     {
@@ -98,6 +133,10 @@ SEED_BALANCES = [
         "sickApproved": 2,
         "sickPending": 0,
         "sickExpired": 0,
+        "otherEntitlement": 5,
+        "otherApproved": 0,
+        "otherPending": 1,
+        "otherExpired": 0,
         "isClosed": False,
     },
     {
@@ -111,6 +150,10 @@ SEED_BALANCES = [
         "sickApproved": 6,
         "sickPending": 0,
         "sickExpired": 0,
+        "otherEntitlement": 8,
+        "otherApproved": 0,
+        "otherPending": 0,
+        "otherExpired": 0,
         "isClosed": False,
     },
     {
@@ -124,6 +167,10 @@ SEED_BALANCES = [
         "sickApproved": 6,
         "sickPending": 0,
         "sickExpired": 0,
+        "otherEntitlement": 0,
+        "otherApproved": 0,
+        "otherPending": 0,
+        "otherExpired": 0,
         "isClosed": False,
     },
 ]
@@ -176,6 +223,23 @@ SEED_LEAVES = [
         "reviewedBy": None,
         "reviewedAt": None,
         "createdAt": datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc).isoformat(),
+    },
+    {
+        "leaveId": "LV-104",
+        "year": CURRENT_YEAR,
+        "employeeId": "EMP001",
+        "employeeName": "John Doe",
+        "employeeEmail": "john.doe@company.com",
+        "leaveType": "Other Leave",
+        "otherCategory": "Study / Exam",
+        "startDate": "2026-12-28",
+        "endDate": "2026-12-28",
+        "days": 1,
+        "reason": "Cloud certification exam",
+        "status": "Pending",
+        "reviewedBy": None,
+        "reviewedAt": None,
+        "createdAt": datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc).isoformat(),
     },
     {
         "leaveId": "LV-150",
@@ -297,6 +361,20 @@ SEED_HOLIDAYS = [
     {"holidayId": "HOL-4", "date": f"{CURRENT_YEAR}-12-25", "name": "Christmas Day", "year": CURRENT_YEAR},
 ]
 
+SEED_POLICY = {
+    "configId": "default",
+    "defaultCasualEntitlement": 12,
+    "defaultSickEntitlement": 6,
+    "defaultOtherEntitlement": 5,
+    "otherCategories": [
+        {"name": "Bereavement", "isActive": True},
+        {"name": "Marriage", "isActive": True},
+        {"name": "Study / Exam", "isActive": True},
+        {"name": "Paternity / Maternity", "isActive": True},
+        {"name": "Special Leave", "isActive": True},
+    ],
+}
+
 
 def seed_database():
     users_collection.create_index("email", unique=True)
@@ -308,6 +386,7 @@ def seed_database():
     audit_collection.create_index("createdAt")
     schedules_collection.create_index([("scope", 1), ("targetId", 1)], unique=True)
     holidays_collection.create_index("date", unique=True)
+    policies_collection.create_index("configId", unique=True)
 
     users_collection.delete_many({})
     balances_collection.delete_many({})
@@ -315,11 +394,13 @@ def seed_database():
     audit_collection.delete_many({})
     schedules_collection.delete_many({})
     holidays_collection.delete_many({})
+    policies_collection.delete_many({})
 
     users_collection.insert_many(SEED_USERS)
     balances_collection.insert_many(SEED_BALANCES)
     schedules_collection.insert_many(SEED_SCHEDULES)
     holidays_collection.insert_many(SEED_HOLIDAYS)
+    policies_collection.insert_one(SEED_POLICY)
 
     user_map = {u["empId"]: u for u in SEED_USERS}
     enriched_leaves = []
