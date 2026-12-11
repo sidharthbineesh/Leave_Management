@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { clearMarkError, fetchApprovalsOverview, logout, markEmployeeLeave, reviewLeave } from "../store/leaveSlice";
+import { clearMarkError, clearPreview, fetchApprovalsOverview, logout, markEmployeeLeave, previewLeaveDays, reviewLeave } from "../store/leaveSlice";
 
 function AdminDashboard() {
     const dispatch = useDispatch();
@@ -13,6 +13,8 @@ function AdminDashboard() {
         markLoading,
         approvalsError,
         markError,
+        previewResult,
+        previewError,
     } = useSelector((state) => state.leaves);
     const [selectedEmployee, setSelectedEmployee] = useState("ALL");
     const [selectedType, setSelectedType] = useState("ALL");
@@ -23,8 +25,24 @@ function AdminDashboard() {
     const [markEmpId, setMarkEmpId] = useState("");
     const [markType, setMarkType] = useState("Casual Leave");
     const [markDate, setMarkDate] = useState("");
-    const [markDays, setMarkDays] = useState(1);
+    const [markEndDate, setMarkEndDate] = useState("");
+    const [markIncludeWeekends, setMarkIncludeWeekends] = useState(false);
     const [markReason, setMarkReason] = useState("");
+
+    useEffect(() => {
+        if (isMarkOpen && markEmpId && markDate && markEndDate) {
+            dispatch(
+                previewLeaveDays({
+                    startDate: markDate,
+                    endDate: markEndDate,
+                    includeWeekends: markIncludeWeekends,
+                    employeeId: markEmpId,
+                })
+            );
+        } else {
+            dispatch(clearPreview());
+        }
+    }, [dispatch, isMarkOpen, markEmpId, markDate, markEndDate, markIncludeWeekends]);
 
     useEffect(() => {
         if (currentUser?.id) {
@@ -54,10 +72,12 @@ function AdminDashboard() {
 
     const handleOpenMark = () => {
         dispatch(clearMarkError());
+        dispatch(clearPreview());
         setMarkEmpId(markableEmployees[0]?.id || "");
         setMarkType("Casual Leave");
         setMarkDate("");
-        setMarkDays(1);
+        setMarkEndDate("");
+        setMarkIncludeWeekends(false);
         setMarkReason("");
         setIsMarkOpen(true);
     };
@@ -70,10 +90,12 @@ function AdminDashboard() {
                     employeeId: markEmpId,
                     leaveType: markType,
                     startDate: markDate,
-                    days: Number(markDays),
+                    endDate: markEndDate,
+                    includeWeekends: markIncludeWeekends,
                     reason: markReason,
                 })
             ).unwrap();
+            dispatch(clearPreview());
             setIsMarkOpen(false);
         } catch {
             // markError is stored in Redux state
@@ -176,7 +198,13 @@ function AdminDashboard() {
                                     id="markDate"
                                     type="date"
                                     value={markDate}
-                                    onChange={(e) => setMarkDate(e.target.value)}
+                                    onChange={(e) => {
+                                        const val = e.target.value;
+                                        setMarkDate(val);
+                                        if (!markEndDate || markEndDate < val) {
+                                            setMarkEndDate(val);
+                                        }
+                                    }}
                                     required
                                 />
                             </div>
@@ -184,13 +212,13 @@ function AdminDashboard() {
 
                         <div className="form-row">
                             <div className="form-group">
-                                <label htmlFor="markDays">Number of Days</label>
+                                <label htmlFor="markEndDate">End Date</label>
                                 <input
-                                    id="markDays"
-                                    type="number"
-                                    min="1"
-                                    value={markDays}
-                                    onChange={(e) => setMarkDays(e.target.value)}
+                                    id="markEndDate"
+                                    type="date"
+                                    min={markDate || undefined}
+                                    value={markEndDate}
+                                    onChange={(e) => setMarkEndDate(e.target.value)}
                                     required
                                 />
                             </div>
@@ -208,6 +236,40 @@ function AdminDashboard() {
                             </div>
                         </div>
 
+                        {markDate && markEndDate && markDate !== markEndDate && (
+                            <label className="checkbox-row">
+                                <input
+                                    type="checkbox"
+                                    checked={markIncludeWeekends}
+                                    onChange={(e) => setMarkIncludeWeekends(e.target.checked)}
+                                />
+                                <span>Explicitly count weekend days in this range</span>
+                            </label>
+                        )}
+
+                        {previewResult && (
+                            <div className="preview-box">
+                                <strong>{previewResult.days} working leave day(s)</strong> will be
+                                counted ({previewResult.countedDates.join(", ")}).
+                                {previewResult.skippedWeekends.length > 0 && (
+                                    <span className="preview-skipped">
+                                        {" "}• Skipped non-working days:{" "}
+                                        {previewResult.skippedWeekends.join(", ")}
+                                    </span>
+                                )}
+                                {previewResult.skippedHolidays.length > 0 && (
+                                    <span className="preview-skipped">
+                                        {" "}• Skipped holidays:{" "}
+                                        {previewResult.skippedHolidays
+                                            .map((h) => `${h.date} (${h.name})`)
+                                            .join(", ")}
+                                    </span>
+                                )}
+                            </div>
+                        )}
+
+                        {previewError && <p className="error-message">{previewError}</p>}
+
                         {markError && <p className="error-message">{markError}</p>}
 
                         <div className="form-actions">
@@ -223,6 +285,7 @@ function AdminDashboard() {
                                 className="btn-secondary"
                                 onClick={() => {
                                     dispatch(clearMarkError());
+                                    dispatch(clearPreview());
                                     setIsMarkOpen(false);
                                 }}
                             >
@@ -252,7 +315,13 @@ function AdminDashboard() {
                                             >
                                                 {item.leaveType}
                                             </span>{" "}
-                                            • {item.days} day(s) on <strong>{item.startDate}</strong>
+                                            • {item.days} day(s) (
+                                            <strong>
+                                                {item.startDate === item.endDate
+                                                    ? item.startDate
+                                                    : `${item.startDate} → ${item.endDate}`}
+                                            </strong>
+                                            )
                                         </div>
                                         <p className="history-reason">{item.reason}</p>
                                         <input
@@ -407,7 +476,11 @@ function AdminDashboard() {
                                         <p className="history-note">Note: {item.reviewComment}</p>
                                     )}
                                 </div>
-                                <span className="history-date">{item.startDate}</span>
+                                <span className="history-date">
+                                    {item.startDate === item.endDate
+                                        ? item.startDate
+                                        : `${item.startDate} → ${item.endDate}`}
+                                </span>
                             </li>
                         ))}
                     </ul>

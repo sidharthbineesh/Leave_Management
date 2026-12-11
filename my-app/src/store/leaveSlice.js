@@ -57,7 +57,7 @@ export const fetchCurrentUser = createAsyncThunk(
 export const applyLeave = createAsyncThunk(
     "leaves/applyLeave",
     async (
-        { leaveType, startDate, days, reason },
+        { leaveType, startDate, endDate, includeWeekends = false, reason },
         { getState, rejectWithValue }
     ) => {
         try {
@@ -68,7 +68,8 @@ export const applyLeave = createAsyncThunk(
                 body: JSON.stringify({
                     leaveType,
                     startDate,
-                    days: Number(days),
+                    endDate,
+                    includeWeekends,
                     reason,
                 }),
             });
@@ -135,7 +136,7 @@ export const reviewLeave = createAsyncThunk(
 
 export const markEmployeeLeave = createAsyncThunk(
     "leaves/markEmployeeLeave",
-    async ({ employeeId, leaveType, startDate, days, reason }, { getState, rejectWithValue }) => {
+    async ({ employeeId, leaveType, startDate, endDate, includeWeekends = false, reason }, { getState, rejectWithValue }) => {
         try {
             const token = getState().leaves.token;
             return await requestJson(
@@ -146,7 +147,8 @@ export const markEmployeeLeave = createAsyncThunk(
                     employeeId,
                     leaveType,
                     startDate,
-                    days: Number(days),
+                    endDate,
+                    includeWeekends,
                     reason,
                 }),
             }
@@ -158,6 +160,122 @@ export const markEmployeeLeave = createAsyncThunk(
     }
 );
 
+
+export const previewLeaveDays = createAsyncThunk(
+    "leaves/previewLeaveDays",
+    async ({ startDate, endDate, includeWeekends = false, employeeId = "" }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const params = new URLSearchParams({
+                startDate,
+                endDate,
+                includeWeekends: String(includeWeekends)
+            });
+            if (employeeId) params.set("employeeId", employeeId);
+            return await requestJson(
+                `${API_BASE_URL}/calendar/preview?${params.toString()}`, {
+                token
+            }
+            );
+        }
+        catch (err) {
+            return rejectWithValue(err.message || "Unable to preview leave days.");
+        }
+    }
+);
+
+export const fetchCalendar = createAsyncThunk(
+    "leaves/fetchCalendar",
+    async (year = null, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const suffix = year ? `?year=${year}` : "";
+            return await requestJson(`${API_BASE_URL}/calendar${suffix}`, { token });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load calendar.");
+        }
+    }
+);
+
+export const fetchAdminCalendarConfig = createAsyncThunk(
+    "leaves/fetchAdminCalendarConfig",
+    async (_, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const [holidayRes, scheduleRes] = await Promise.all([
+                requestJson(`${API_BASE_URL}/admin/holidays`, { token }),
+                requestJson(`${API_BASE_URL}/admin/schedules`, { token }),
+            ]);
+            return {
+                holidays: holidayRes.holidays || [],
+                schedules: scheduleRes.schedules || [],
+                scheduleUsers: scheduleRes.users || [],
+            };
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load calendar config.");
+        }
+    }
+);
+
+export const addHoliday = createAsyncThunk(
+    "leaves/addHoliday",
+    async ({ date, name }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/admin/holidays`, {
+                method: "POST",
+                token,
+                body: JSON.stringify({ date, name }),
+            });
+            return data.holiday;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to add holiday.");
+        }
+    }
+);
+
+
+export const deleteHoliday = createAsyncThunk(
+    "leaves/deleteHoliday",
+    async (holidayId, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            await requestJson(
+                `${API_BASE_URL}/admin/holidays/${encodeURIComponent(holidayId)}`,
+                { method: "DELETE", token }
+            );
+            return holidayId;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to delete holiday.");
+        }
+    }
+);
+
+
+export const saveSchedule = createAsyncThunk(
+    "leaves/saveSchedule",
+    async (
+        { scope, targetId, workingWeekdays, dateExceptions = [] },
+        { getState, rejectWithValue }
+    ) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/admin/schedules`, {
+                method: "PUT",
+                token,
+                body: JSON.stringify({
+                    scope,
+                    targetId,
+                    workingWeekdays,
+                    dateExceptions,
+                }),
+            });
+            return data.schedule;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to save schedule.");
+        }
+    }
+);
 
 
 const initialState = {
@@ -175,6 +293,16 @@ const initialState = {
     leaveError: null,
     approvalsError: null,
     markError: null,
+    previewResult: null,
+    previewError: null,
+    calendarData: null,
+    calendarLoading: false,
+    calendarError: null,
+    adminHolidays: [],
+    adminSchedules: [],
+    scheduleUsers: [],
+    configLoading: false,
+    configError: null,
 };
 
 const leaveSlice = createSlice({
@@ -192,12 +320,23 @@ const leaveSlice = createSlice({
             state.leaveError = null;
             state.approvalsError = null;
             state.markError = null;
+            state.previewResult = null;
+            state.previewError = null;
+            state.calendarData = null;
+            state.adminHolidays = [];
+            state.adminSchedules = [];
+            state.scheduleUsers = [];
+            state.configError = null;
         },
         clearLeaveError: (state) => {
             state.leaveError = null;
         },
         clearMarkError: (state) => {
             state.markError = null;
+        },
+        clearPreview: (state) => {
+            state.previewResult = null;
+            state.previewError = null;
         },
     },
     extraReducers: (builder) => {
@@ -302,10 +441,72 @@ const leaveSlice = createSlice({
             .addCase(markEmployeeLeave.rejected, (state, action) => {
                 state.markLoading = false;
                 state.markError = action.payload || "Failed to mark employee leave.";
+            })
+            .addCase(previewLeaveDays.pending, (state) => {
+                state.previewError = null;
+            })
+            .addCase(previewLeaveDays.fulfilled, (state, action) => {
+                state.previewResult = action.payload;
+                state.previewError = null;
+            })
+            .addCase(previewLeaveDays.rejected, (state, action) => {
+                state.previewResult = null;
+                state.previewError = action.payload || "Invalid date range.";
+            })
+            .addCase(fetchCalendar.pending, (state) => {
+                state.calendarLoading = true;
+                state.calendarError = null;
+            })
+            .addCase(fetchCalendar.fulfilled, (state, action) => {
+                state.calendarLoading = false;
+                state.calendarData = action.payload;
+            })
+            .addCase(fetchCalendar.rejected, (state, action) => {
+                state.calendarLoading = false;
+                state.calendarError = action.payload || "Failed to load calendar.";
+            })
+            .addCase(fetchAdminCalendarConfig.pending, (state) => {
+                state.configLoading = true;
+                state.configError = null;
+            })
+            .addCase(fetchAdminCalendarConfig.fulfilled, (state, action) => {
+                state.configLoading = false;
+                state.adminHolidays = action.payload.holidays;
+                state.adminSchedules = action.payload.schedules;
+                state.scheduleUsers = action.payload.scheduleUsers;
+            })
+            .addCase(fetchAdminCalendarConfig.rejected, (state, action) => {
+                state.configLoading = false;
+                state.configError = action.payload || "Failed to load calendar settings.";
+            })
+            .addCase(addHoliday.fulfilled, (state, action) => {
+                state.adminHolidays.push(action.payload);
+                state.adminHolidays.sort((a, b) => a.date.localeCompare(b.date));
+                state.configError = null;
+            })
+            .addCase(addHoliday.rejected, (state, action) => {
+                state.configError = action.payload || "Failed to add holiday.";
+            })
+            .addCase(deleteHoliday.fulfilled, (state, action) => {
+                state.adminHolidays = state.adminHolidays.filter(
+                    (h) => h.holidayId !== action.payload
+                );
+            })
+            .addCase(saveSchedule.fulfilled, (state, action) => {
+                const updated = action.payload;
+                const idx = state.adminSchedules.findIndex(
+                    (s) => s.scope === updated.scope && s.targetId === updated.targetId
+                );
+                if (idx >= 0) state.adminSchedules[idx] = updated;
+                else state.adminSchedules.push(updated);
+                state.configError = null;
+            })
+            .addCase(saveSchedule.rejected, (state, action) => {
+                state.configError = action.payload || "Failed to save schedule.";
             });
     },
 });
 
-export const { logout, clearLeaveError, clearMarkError } = leaveSlice.actions;
+export const { logout, clearLeaveError, clearMarkError, clearPreview } = leaveSlice.actions;
 
 export default leaveSlice.reducer;

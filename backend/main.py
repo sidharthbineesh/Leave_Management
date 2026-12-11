@@ -522,19 +522,32 @@ def preview_leave_days(
 
 @app.get("/api/calendar")
 def get_organization_calendar(
-    year: Optional[int]= Query(None),
-    current_user: dict= Depends(get_current_user),
+    year: Optional[int] = Query(None),
+    current_user: dict = Depends(get_current_user),
 ):
-    target_year= year or get_current_year()
-    holidays=list(
-        holidays_collection.find({"year": target_year}, {"_id": 0}).sort("date",1)
+    target_year = year or get_current_year()
+    holidays = list(
+        holidays_collection.find({"year": target_year}, {"_id": 0}).sort("date", 1)
     )
-    approved_leaves= list(
-        leaves_collection.find(
-            {"year": target_year, "status": "Approved"}
-        ).sort("startDate",1)
+
+    role = current_user.get("role", "employee")
+    leave_query = {"year": target_year, "status": "Approved"}
+    if role == "employee":
+        leave_query["employeeId"] = current_user["empId"]
+    elif role == "manager":
+        emp_ids = [
+            u["empId"]
+            for u in users_collection.find(
+                {"role": "employee", "isActive": True}, {"empId": 1}
+            )
+        ]
+        emp_ids.append(current_user["empId"])
+        leave_query["employeeId"] = {"$in": emp_ids}
+
+    approved_leaves = list(
+        leaves_collection.find(leave_query).sort("startDate", 1)
     )
-    schedule= get_effective_schedule(current_user)
+    schedule = get_effective_schedule(current_user)
     return {
         "year": target_year,
         "holidays": holidays,

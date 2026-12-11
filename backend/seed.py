@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from auth import hash_password
+from calendar_utils import calculate_leave_days
 from db import (
     audit_collection,
     balances_collection,
@@ -216,7 +217,7 @@ SEED_LEAVES = [
         "employeeEmail": "jane.smith@company.com",
         "leaveType": "Sick Leave",
         "startDate": "2026-09-18",
-        "endDate": "2026-09-23",
+        "endDate": "2026-09-25",
         "days": 6,
         "reason": "Recovery from flu",
         "status": "Approved",
@@ -232,7 +233,7 @@ SEED_LEAVES = [
         "employeeEmail": "jane.smith@company.com",
         "leaveType": "Casual Leave",
         "startDate": "2026-11-20",
-        "endDate": "2026-11-23",
+        "endDate": "2026-11-25",
         "days": 4,
         "reason": "Personal errands",
         "status": "Approved",
@@ -248,7 +249,7 @@ SEED_LEAVES = [
         "employeeEmail": "alex.carter@company.com",
         "leaveType": "Sick Leave",
         "startDate": "2026-08-10",
-        "endDate": "2026-08-15",
+        "endDate": "2026-08-17",
         "days": 6,
         "reason": "Medical rest",
         "status": "Approved",
@@ -264,7 +265,7 @@ SEED_LEAVES = [
         "employeeEmail": "alex.carter@company.com",
         "leaveType": "Casual Leave",
         "startDate": "2026-10-01",
-        "endDate": "2026-10-11",
+        "endDate": "2026-10-19",
         "days": 12,
         "reason": "Annual vacation",
         "status": "Approved",
@@ -317,9 +318,20 @@ def seed_database():
 
     users_collection.insert_many(SEED_USERS)
     balances_collection.insert_many(SEED_BALANCES)
-    leaves_collection.insert_many(SEED_LEAVES)
     schedules_collection.insert_many(SEED_SCHEDULES)
     holidays_collection.insert_many(SEED_HOLIDAYS)
+
+    user_map = {u["empId"]: u for u in SEED_USERS}
+    enriched_leaves = []
+    for leave in SEED_LEAVES:
+        calc = calculate_leave_days(
+            leave["startDate"], leave["endDate"], user_map[leave["employeeId"]]
+        )
+        enriched_leaves.append(
+            {**leave, "days": calc["days"], "countedDates": calc["countedDates"]}
+        )
+
+    leaves_collection.insert_many(enriched_leaves)
 
     print(
         f"Seeded {len(SEED_USERS)} users, {len(SEED_BALANCES)} yearly balances, "

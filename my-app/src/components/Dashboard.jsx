@@ -1,19 +1,27 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { applyLeave, cancelLeave, clearLeaveError, logout } from "../store/leaveSlice";
+import { applyLeave, cancelLeave, clearLeaveError, clearPreview, logout, previewLeaveDays } from "../store/leaveSlice";
 
 function Dashboard() {
     const dispatch = useDispatch();
-    const { currentUser: employee, leaveLoading, leaveError } = useSelector(
+    const { currentUser: employee, leaveLoading, leaveError, previewResult, previewError } = useSelector(
         (state) => state.leaves
     );
 
     const [isFormOpen, setIsFormOpen] = useState(false);
     const [leaveType, setLeaveType] = useState("Casual Leave");
     const [startDate, setStartDate] = useState("");
-    const [days, setDays] = useState(1);
+    const [endDate, setEndDate] = useState("");
+    const [includeWeekends, setIncludeWeekends] = useState(false);
     const [reason, setReason] = useState("");
 
+    useEffect(() => {
+        if (isFormOpen && startDate && endDate) {
+            dispatch(previewLeaveDays({ startDate, endDate, includeWeekends }));
+        } else {
+            dispatch(clearPreview());
+        }
+    }, [dispatch, isFormOpen, startDate, endDate, includeWeekends]);
     if (!employee) return null;
 
     const sickRemaining = employee.sickAvailable;
@@ -22,36 +30,37 @@ function Dashboard() {
     const totalRemaining = sickRemaining + casualRemaining;
     const noLeavesLeft = totalRemaining <= 0;
 
-    const selectedPoolRemaining =
-        leaveType === "Casual Leave" ? casualRemaining : sickRemaining;
-
     const handleOpenForm = () => {
         if (noLeavesLeft) return;
         dispatch(clearLeaveError());
+        dispatch(clearPreview());
         setLeaveType(casualRemaining > 0 ? "Casual Leave" : "Sick Leave");
         setStartDate("");
-        setDays(1);
+        setEndDate("");
+        setIncludeWeekends(false);
         setReason("");
         setIsFormOpen(true);
     };
 
     const handleCloseForm = () => {
         dispatch(clearLeaveError());
+        dispatch(clearPreview());
         setIsFormOpen(false);
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        const requestedDays = Number(days);
         try {
             await dispatch(
                 applyLeave({
                     leaveType,
                     startDate,
-                    days: requestedDays,
+                    endDate,
+                    includeWeekends,
                     reason,
                 })
             ).unwrap();
+            dispatch(clearPreview());
             setIsFormOpen(false);
         }
         catch {
@@ -90,7 +99,7 @@ function Dashboard() {
                     </span>
                 </div>
 
-                <div className="summary-card">
+                <div className="summary-card card-casual">
                     <span className="card-label">Casual Leave</span>
                     <strong className="card-value">
                         {employee.casualApproved} / {employee.casualEntitlement}
@@ -100,7 +109,7 @@ function Dashboard() {
                     </span>
                 </div>
 
-                <div className="summary-card">
+                <div className="summary-card card-sick">
                     <span className="card-label">Sick Leave</span>
                     <strong className="card-value">
                         {employee.sickApproved} / {employee.sickEntitlement}
@@ -168,24 +177,62 @@ function Dashboard() {
                                     id="startDate"
                                     type="date"
                                     value={startDate}
-                                    onChange={(e) => setStartDate(e.target.value)}
+                                    onChange={(e) => {
+                                        const val = e.target.value;
+                                        setStartDate(val);
+                                        if (!endDate || endDate < val) setEndDate(val);
+                                    }}
                                     required
                                 />
                             </div>
 
                             <div className="form-group">
-                                <label htmlFor="days">Number of Days</label>
+                                <label htmlFor="endDate">End Date</label>
                                 <input
-                                    id="days"
-                                    type="number"
-                                    min="1"
-                                    max={selectedPoolRemaining}
-                                    value={days}
-                                    onChange={(e) => setDays(e.target.value)}
+                                    id="endDate"
+                                    type="date"
+                                    min={startDate || undefined}
+                                    value={endDate}
+                                    onChange={(e) => setEndDate(e.target.value)}
                                     required
                                 />
                             </div>
+
                         </div>
+
+                        {startDate && endDate && startDate !== endDate && (
+                            <label className="checkbox-row">
+                                <input
+                                    type="checkbox"
+                                    checked={includeWeekends}
+                                    onChange={(e) => setIncludeWeekends(e.target.checked)}
+                                />
+                                <span>Explicitly count weekend days in this range</span>
+                            </label>
+                        )}
+
+                        {previewResult && (
+                            <div className="preview-box">
+                                <strong>{previewResult.days} working leave day(s)</strong> will be
+                                counted ({previewResult.countedDates.join(", ")}).
+                                {previewResult.skippedWeekends.length > 0 && (
+                                    <span className="preview-skipped">
+                                        {" "}• Skipped non-working days:{" "}
+                                        {previewResult.skippedWeekends.join(", ")}
+                                    </span>
+                                )}
+                                {previewResult.skippedHolidays.length > 0 && (
+                                    <span className="preview-skipped">
+                                        {" "}• Skipped holidays:{" "}
+                                        {previewResult.skippedHolidays
+                                            .map((h) => `${h.date} (${h.name})`)
+                                            .join(", ")}
+                                    </span>
+                                )}
+                            </div>
+                        )}
+
+                        {previewError && <p className="error-message">{previewError}</p>}
 
                         <div className="form-group">
                             <label htmlFor="reason">Reason</label>
@@ -231,7 +278,16 @@ function Dashboard() {
                             <li key={item.id} className="history-item">
                                 <div>
                                     <div className="history-title-row">
-                                        <strong>{item.leaveType}</strong> • {item.days} day(s)
+                                        <span
+                                            className={
+                                                item.leaveType === "Sick Leave"
+                                                    ? "type-badge badge-sick"
+                                                    : "type-badge badge-casual"
+                                            }
+                                        >
+                                            {item.leaveType}
+                                        </span>{" "}
+                                        • {item.days} day(s)
                                         <span
                                             className={`status-badge status-${item.status.toLowerCase()}`}
                                         >
@@ -245,7 +301,11 @@ function Dashboard() {
                                 </div>
 
                                 <div className="history-right">
-                                    <span className="history-date">{item.startDate}</span>
+                                    <span className="history-date">
+                                        {item.startDate === item.endDate
+                                            ? item.startDate
+                                            : `${item.startDate} → ${item.endDate}`}
+                                    </span>
                                     {item.status === "Pending" && (
                                         <button
                                             type="button"
