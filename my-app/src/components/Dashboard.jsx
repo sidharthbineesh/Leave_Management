@@ -1,19 +1,45 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { applyLeave, cancelLeave, clearLeaveError, clearPreview, logout, previewLeaveDays } from "../store/leaveSlice";
+import {
+    applyLeave,
+    cancelLeave,
+    clearLeaveError,
+    clearPreview,
+    fetchPolicy,
+    logout,
+    previewLeaveDays,
+} from "../store/leaveSlice";
+
+function getLeaveBadgeClass(leaveType) {
+    if (leaveType === "Sick Leave") return "type-badge badge-sick";
+    if (leaveType === "Other Leave") return "type-badge badge-other";
+    return "type-badge badge-casual";
+}
 
 function Dashboard() {
     const dispatch = useDispatch();
-    const { currentUser: employee, leaveLoading, leaveError, previewResult, previewError } = useSelector(
-        (state) => state.leaves
-    );
+    const {
+        currentUser: employee,
+        leaveLoading,
+        leaveError,
+        previewResult,
+        previewError,
+        policy,
+    } = useSelector((state) => state.leaves);
 
     const [isFormOpen, setIsFormOpen] = useState(false);
     const [leaveType, setLeaveType] = useState("Casual Leave");
+    const [otherCategory, setOtherCategory] = useState("");
     const [startDate, setStartDate] = useState("");
     const [endDate, setEndDate] = useState("");
     const [includeWeekends, setIncludeWeekends] = useState(false);
     const [reason, setReason] = useState("");
+
+    useEffect(() => {
+        if (employee?.id && !policy) {
+            dispatch(fetchPolicy());
+        }
+    }, [dispatch, employee?.id, policy]);
 
     useEffect(() => {
         if (isFormOpen && startDate && endDate) {
@@ -22,19 +48,36 @@ function Dashboard() {
             dispatch(clearPreview());
         }
     }, [dispatch, isFormOpen, startDate, endDate, includeWeekends]);
+
     if (!employee) return null;
 
-    const sickRemaining = employee.sickAvailable;
-    const casualRemaining = employee.casualAvailable;
+    const activeCategories = (policy?.otherCategories || []).filter(
+        (cat) => cat.isActive !== false
+    );
+
+    const sickRemaining = employee.sickAvailable ?? 0;
+    const casualRemaining = employee.casualAvailable ?? 0;
+    const otherEntitlement = employee.otherEntitlement ?? 0;
+    const otherApproved = employee.otherApproved ?? 0;
+    const otherPending = employee.otherPending ?? 0;
+    const otherRemaining = employee.otherAvailable ?? 0;
+
     const totalFixed = employee.sickEntitlement + employee.casualEntitlement;
-    const totalRemaining = sickRemaining + casualRemaining;
+    const totalRemaining = sickRemaining + casualRemaining + otherRemaining;
     const noLeavesLeft = totalRemaining <= 0;
 
     const handleOpenForm = () => {
         if (noLeavesLeft) return;
         dispatch(clearLeaveError());
         dispatch(clearPreview());
-        setLeaveType(casualRemaining > 0 ? "Casual Leave" : "Sick Leave");
+        const initialType =
+            casualRemaining > 0
+                ? "Casual Leave"
+                : sickRemaining > 0
+                    ? "Sick Leave"
+                    : "Other Leave";
+        setLeaveType(initialType);
+        setOtherCategory(activeCategories[0]?.name || "");
         setStartDate("");
         setEndDate("");
         setIncludeWeekends(false);
@@ -58,16 +101,70 @@ function Dashboard() {
                     endDate,
                     includeWeekends,
                     reason,
+                    otherCategory: leaveType === "Other Leave" ? otherCategory : null,
                 })
             ).unwrap();
             dispatch(clearPreview());
             setIsFormOpen(false);
-        }
-        catch {
-
+        } catch {
+            // leaveError is stored in Redux state
         }
     };
+
     const history = employee.leaveHistory || [];
+    const otherHistory = employee.otherLeaveHistory || [];
+
+    const renderHistoryList = (items, emptyText) => {
+        if (items.length === 0) {
+            return <p className="empty-history">{emptyText}</p>;
+        }
+        return (
+            <ul className="history-list">
+                {items.map((item) => (
+                    <li key={item.id} className="history-item">
+                        <div>
+                            <div className="history-title-row">
+                                <span className={getLeaveBadgeClass(item.leaveType)}>
+                                    {item.leaveType}
+                                </span>
+                                {item.otherCategory && (
+                                    <span className="category-chip">{item.otherCategory}</span>
+                                )}
+                                <span>• {item.days} day(s)</span>
+                                <span
+                                    className={`status-badge status-${item.status.toLowerCase()}`}
+                                >
+                                    {item.status}
+                                </span>
+                            </div>
+                            <p className="history-reason">{item.reason}</p>
+                            {item.reviewComment && (
+                                <p className="history-note">Note: {item.reviewComment}</p>
+                            )}
+                        </div>
+
+                        <div className="history-right">
+                            <span className="history-date">
+                                {item.startDate === item.endDate
+                                    ? item.startDate
+                                    : `${item.startDate} → ${item.endDate}`}
+                            </span>
+                            {item.status === "Pending" && (
+                                <button
+                                    type="button"
+                                    className="btn-cancel-sm"
+                                    disabled={leaveLoading}
+                                    onClick={() => dispatch(cancelLeave(item.id))}
+                                >
+                                    Cancel
+                                </button>
+                            )}
+                        </div>
+                    </li>
+                ))}
+            </ul>
+        );
+    };
 
     return (
         <div className="dashboard-page">
@@ -90,9 +187,9 @@ function Dashboard() {
                 </button>
             </header>
 
-            <section className="summary-grid">
+            <section className="summary-grid summary-grid-5">
                 <div className="summary-card">
-                    <span className="card-label">Annual Entitlement ({employee.year})</span>
+                    <span className="card-label">Annual Core ({employee.year})</span>
                     <strong className="card-value">{totalFixed}</strong>
                     <span className="card-meta">
                         {employee.casualEntitlement} Casual + {employee.sickEntitlement} Sick
@@ -119,11 +216,23 @@ function Dashboard() {
                     </span>
                 </div>
 
+                <div className="summary-card card-other">
+                    <span className="card-label">Other Leave</span>
+                    <strong className="card-value">
+                        {otherApproved} / {otherEntitlement}
+                    </strong>
+                    <span className="card-meta">
+                        {otherPending} pending • {otherRemaining} available
+                    </span>
+                </div>
+
                 <div className="summary-card">
                     <span className="card-label">Total Available</span>
                     <strong className="card-value">{totalRemaining}</strong>
                     <span className="card-meta">
-                        {noLeavesLeft ? "No leaves available" : "Available to apply"}
+                        {noLeavesLeft
+                            ? "No leaves available"
+                            : `Core: ${casualRemaining + sickRemaining} • Other: ${otherRemaining}`}
                     </span>
                 </div>
             </section>
@@ -160,13 +269,25 @@ function Dashboard() {
                                 <select
                                     id="leaveType"
                                     value={leaveType}
-                                    onChange={(e) => setLeaveType(e.target.value)}
+                                    onChange={(e) => {
+                                        const nextType = e.target.value;
+                                        setLeaveType(nextType);
+                                        if (nextType === "Other Leave" && !otherCategory) {
+                                            setOtherCategory(activeCategories[0]?.name || "");
+                                        }
+                                    }}
                                 >
                                     <option value="Casual Leave" disabled={casualRemaining <= 0}>
                                         Casual Leave ({casualRemaining} available)
                                     </option>
                                     <option value="Sick Leave" disabled={sickRemaining <= 0}>
                                         Sick Leave ({sickRemaining} available)
+                                    </option>
+                                    <option
+                                        value="Other Leave"
+                                        disabled={otherRemaining <= 0 || activeCategories.length === 0}
+                                    >
+                                        Other Leave ({otherRemaining} available)
                                     </option>
                                 </select>
                             </div>
@@ -197,8 +318,31 @@ function Dashboard() {
                                     required
                                 />
                             </div>
-
                         </div>
+
+                        {leaveType === "Other Leave" && (
+                            <div className="form-row">
+                                <div className="form-group">
+                                    <label htmlFor="otherCategory">Other Leave Category</label>
+                                    <select
+                                        id="otherCategory"
+                                        value={otherCategory}
+                                        onChange={(e) => setOtherCategory(e.target.value)}
+                                        required
+                                    >
+                                        {activeCategories.length === 0 ? (
+                                            <option value="">No active categories configured</option>
+                                        ) : (
+                                            activeCategories.map((cat) => (
+                                                <option key={cat.name} value={cat.name}>
+                                                    {cat.name}
+                                                </option>
+                                            ))
+                                        )}
+                                    </select>
+                                </div>
+                            </div>
+                        )}
 
                         {startDate && endDate && startDate !== endDate && (
                             <label className="checkbox-row">
@@ -269,58 +413,13 @@ function Dashboard() {
             </section>
 
             <section className="history-section">
-                <h2>My Leave History ({employee.year})</h2>
-                {history.length === 0 ? (
-                    <p className="empty-history">No leaves requested yet.</p>
-                ) : (
-                    <ul className="history-list">
-                        {history.map((item) => (
-                            <li key={item.id} className="history-item">
-                                <div>
-                                    <div className="history-title-row">
-                                        <span
-                                            className={
-                                                item.leaveType === "Sick Leave"
-                                                    ? "type-badge badge-sick"
-                                                    : "type-badge badge-casual"
-                                            }
-                                        >
-                                            {item.leaveType}
-                                        </span>{" "}
-                                        • {item.days} day(s)
-                                        <span
-                                            className={`status-badge status-${item.status.toLowerCase()}`}
-                                        >
-                                            {item.status}
-                                        </span>
-                                    </div>
-                                    <p className="history-reason">{item.reason}</p>
-                                    {item.reviewComment && (
-                                        <p className="history-note">Note: {item.reviewComment}</p>
-                                    )}
-                                </div>
+                <h2>My Leave History — Casual &amp; Sick ({employee.year})</h2>
+                {renderHistoryList(history, "No Casual or Sick leaves requested yet.")}
+            </section>
 
-                                <div className="history-right">
-                                    <span className="history-date">
-                                        {item.startDate === item.endDate
-                                            ? item.startDate
-                                            : `${item.startDate} → ${item.endDate}`}
-                                    </span>
-                                    {item.status === "Pending" && (
-                                        <button
-                                            type="button"
-                                            className="btn-cancel-sm"
-                                            disabled={leaveLoading}
-                                            onClick={() => dispatch(cancelLeave(item.id))}
-                                        >
-                                            Cancel
-                                        </button>
-                                    )}
-                                </div>
-                            </li>
-                        ))}
-                    </ul>
-                )}
+            <section className="history-section">
+                <h2>My Other Leave History ({employee.year})</h2>
+                {renderHistoryList(otherHistory, "No Other Leaves requested yet.")}
             </section>
         </div>
     );

@@ -1,6 +1,23 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { clearMarkError, clearPreview, fetchApprovalsOverview, logout, markEmployeeLeave, previewLeaveDays, reviewLeave } from "../store/leaveSlice";
+import {
+    clearMarkError,
+    clearPreview,
+    fetchApprovalsOverview,
+    fetchPolicy,
+    logout,
+    markEmployeeLeave,
+    previewLeaveDays,
+    reviewLeave,
+    updateEmployeeOtherEntitlement,
+    updatePolicy,
+} from "../store/leaveSlice";
+
+function getLeaveBadgeClass(leaveType) {
+    if (leaveType === "Sick Leave") return "type-badge badge-sick";
+    if (leaveType === "Other Leave") return "type-badge badge-other";
+    return "type-badge badge-casual";
+}
 
 function AdminDashboard() {
     const dispatch = useDispatch();
@@ -15,6 +32,9 @@ function AdminDashboard() {
         markError,
         previewResult,
         previewError,
+        policy,
+        policyLoading,
+        policyError,
     } = useSelector((state) => state.leaves);
     const [selectedEmployee, setSelectedEmployee] = useState("ALL");
     const [selectedType, setSelectedType] = useState("ALL");
@@ -24,10 +44,24 @@ function AdminDashboard() {
     const [isMarkOpen, setIsMarkOpen] = useState(false);
     const [markEmpId, setMarkEmpId] = useState("");
     const [markType, setMarkType] = useState("Casual Leave");
+    const [markCategory, setMarkCategory] = useState("");
     const [markDate, setMarkDate] = useState("");
     const [markEndDate, setMarkEndDate] = useState("");
     const [markIncludeWeekends, setMarkIncludeWeekends] = useState(false);
     const [markReason, setMarkReason] = useState("");
+
+    // Admin inline Other Leave quota editor
+    const [editingQuotaId, setEditingQuotaId] = useState(null);
+    const [quotaDraft, setQuotaDraft] = useState("");
+    const [quotaMessage, setQuotaMessage] = useState("");
+
+    // Admin Leave Policy & Other Categories form
+    const [casualDefault, setCasualDefault] = useState(12);
+    const [sickDefault, setSickDefault] = useState(6);
+    const [otherDefault, setOtherDefault] = useState(5);
+    const [categories, setCategories] = useState([]);
+    const [newCategoryName, setNewCategoryName] = useState("");
+    const [policySavedMsg, setPolicySavedMsg] = useState("");
 
     useEffect(() => {
         if (isMarkOpen && markEmpId && markDate && markEndDate) {
@@ -47,10 +81,25 @@ function AdminDashboard() {
     useEffect(() => {
         if (currentUser?.id) {
             dispatch(fetchApprovalsOverview());
+            dispatch(fetchPolicy());
         }
     }, [dispatch, currentUser?.id]);
 
+    useEffect(() => {
+        if (policy) {
+            setCasualDefault(policy.defaultCasualEntitlement ?? 12);
+            setSickDefault(policy.defaultSickEntitlement ?? 6);
+            setOtherDefault(policy.defaultOtherEntitlement ?? 5);
+            setCategories(policy.otherCategories || []);
+        }
+    }, [policy]);
+
     if (!currentUser) return null;
+
+    const isAdmin = currentUser.role === "admin";
+    const activeCategories = (policy?.otherCategories || []).filter(
+        (cat) => cat.isActive !== false
+    );
 
     const markableEmployees = approvalEmployees.filter(
         (emp) => emp.id !== currentUser.id
@@ -75,6 +124,7 @@ function AdminDashboard() {
         dispatch(clearPreview());
         setMarkEmpId(markableEmployees[0]?.id || "");
         setMarkType("Casual Leave");
+        setMarkCategory(activeCategories[0]?.name || "");
         setMarkDate("");
         setMarkEndDate("");
         setMarkIncludeWeekends(false);
@@ -93,6 +143,7 @@ function AdminDashboard() {
                     endDate: markEndDate,
                     includeWeekends: markIncludeWeekends,
                     reason: markReason,
+                    otherCategory: markType === "Other Leave" ? markCategory : null,
                 })
             ).unwrap();
             dispatch(clearPreview());
@@ -112,6 +163,63 @@ function AdminDashboard() {
         );
     };
 
+    const handleSaveOtherQuota = async (empId) => {
+        setQuotaMessage("");
+        try {
+            await dispatch(
+                updateEmployeeOtherEntitlement({
+                    empId,
+                    otherEntitlement: Number(quotaDraft),
+                })
+            ).unwrap();
+            setEditingQuotaId(null);
+            setQuotaMessage(`Updated Other Leave entitlement for ${empId}.`);
+        } catch {
+            // policyError shown in UI
+        }
+    };
+
+    const handleAddCategory = () => {
+        const trimmed = newCategoryName.trim();
+        if (!trimmed) return;
+        if (categories.some((c) => c.name.toLowerCase() === trimmed.toLowerCase())) {
+            return;
+        }
+        setPolicySavedMsg("");
+        setCategories((prev) => [...prev, { name: trimmed, isActive: true }]);
+        setNewCategoryName("");
+    };
+
+    const handleToggleCategory = (name) => {
+        setPolicySavedMsg("");
+        setCategories((prev) =>
+            prev.map((c) => (c.name === name ? { ...c, isActive: !c.isActive } : c))
+        );
+    };
+
+    const handleRemoveCategory = (name) => {
+        setPolicySavedMsg("");
+        setCategories((prev) => prev.filter((c) => c.name !== name));
+    };
+
+    const handleSavePolicy = async (e) => {
+        e.preventDefault();
+        setPolicySavedMsg("");
+        try {
+            await dispatch(
+                updatePolicy({
+                    defaultCasualEntitlement: Number(casualDefault),
+                    defaultSickEntitlement: Number(sickDefault),
+                    defaultOtherEntitlement: Number(otherDefault),
+                    otherCategories: categories,
+                })
+            ).unwrap();
+            setPolicySavedMsg("Leave policy and Other Leave categories saved.");
+        } catch {
+            // policyError shown in UI
+        }
+    };
+
     return (
         <div className="dashboard-page">
             <header className="dashboard-header">
@@ -129,7 +237,10 @@ function AdminDashboard() {
                         type="button"
                         className="btn-secondary"
                         disabled={approvalsLoading}
-                        onClick={() => dispatch(fetchApprovalsOverview())}
+                        onClick={() => {
+                            dispatch(fetchApprovalsOverview());
+                            dispatch(fetchPolicy());
+                        }}
                     >
                         {approvalsLoading ? "Refreshing..." : "Refresh"}
                     </button>
@@ -174,7 +285,7 @@ function AdminDashboard() {
                                     {markableEmployees.map((emp) => (
                                         <option key={emp.id} value={emp.id}>
                                             {emp.name} ({emp.id}) — {emp.casualAvailable}C /{" "}
-                                            {emp.sickAvailable}S left
+                                            {emp.sickAvailable}S / {emp.otherAvailable ?? 0}O left
                                         </option>
                                     ))}
                                 </select>
@@ -185,10 +296,22 @@ function AdminDashboard() {
                                 <select
                                     id="markType"
                                     value={markType}
-                                    onChange={(e) => setMarkType(e.target.value)}
+                                    onChange={(e) => {
+                                        const next = e.target.value;
+                                        setMarkType(next);
+                                        if (next === "Other Leave" && !markCategory) {
+                                            setMarkCategory(activeCategories[0]?.name || "");
+                                        }
+                                    }}
                                 >
                                     <option value="Casual Leave">Casual Leave</option>
                                     <option value="Sick Leave">Sick Leave</option>
+                                    <option
+                                        value="Other Leave"
+                                        disabled={activeCategories.length === 0}
+                                    >
+                                        Other Leave
+                                    </option>
                                 </select>
                             </div>
 
@@ -209,6 +332,30 @@ function AdminDashboard() {
                                 />
                             </div>
                         </div>
+
+                        {markType === "Other Leave" && (
+                            <div className="form-row">
+                                <div className="form-group">
+                                    <label htmlFor="markCategory">Other Leave Category</label>
+                                    <select
+                                        id="markCategory"
+                                        value={markCategory}
+                                        onChange={(e) => setMarkCategory(e.target.value)}
+                                        required
+                                    >
+                                        {activeCategories.length === 0 ? (
+                                            <option value="">No active categories</option>
+                                        ) : (
+                                            activeCategories.map((cat) => (
+                                                <option key={cat.name} value={cat.name}>
+                                                    {cat.name}
+                                                </option>
+                                            ))
+                                        )}
+                                    </select>
+                                </div>
+                            </div>
+                        )}
 
                         <div className="form-row">
                             <div className="form-group">
@@ -306,15 +453,14 @@ function AdminDashboard() {
                                     <div className="pending-info">
                                         <div className="history-title-row">
                                             <strong>{item.employeeName}</strong> ({item.employeeId}) •{" "}
-                                            <span
-                                                className={
-                                                    item.leaveType === "Sick Leave"
-                                                        ? "type-badge badge-sick"
-                                                        : "type-badge badge-casual"
-                                                }
-                                            >
+                                            <span className={getLeaveBadgeClass(item.leaveType)}>
                                                 {item.leaveType}
-                                            </span>{" "}
+                                            </span>
+                                            {item.otherCategory && (
+                                                <span className="category-chip">
+                                                    {item.otherCategory}
+                                                </span>
+                                            )}
                                             • {item.days} day(s) (
                                             <strong>
                                                 {item.startDate === item.endDate
@@ -365,6 +511,8 @@ function AdminDashboard() {
 
             <section className="admin-section">
                 <h2>Employee Leave Balances ({currentUser.year})</h2>
+                {quotaMessage && <p className="success-message">{quotaMessage}</p>}
+                {policyError && <p className="error-message">{policyError}</p>}
                 <div className="table-wrapper">
                     <table className="data-table">
                         <thead>
@@ -373,12 +521,19 @@ function AdminDashboard() {
                                 <th>Role</th>
                                 <th>Casual (App / Pen / Avail)</th>
                                 <th>Sick (App / Pen / Avail)</th>
-                                <th>Total Available</th>
+                                <th>Other (App / Pen / Avail)</th>
+                                <th>Total Avail</th>
                             </tr>
                         </thead>
                         <tbody>
                             {approvalEmployees.map((emp) => {
-                                const totalAvail = emp.casualAvailable + emp.sickAvailable;
+                                const otherEnt = emp.otherEntitlement ?? 0;
+                                const otherApp = emp.otherApproved ?? 0;
+                                const otherPen = emp.otherPending ?? 0;
+                                const otherAvail = emp.otherAvailable ?? 0;
+                                const totalAvail =
+                                    emp.casualAvailable + emp.sickAvailable + otherAvail;
+                                const isEditing = editingQuotaId === emp.id;
                                 return (
                                     <tr key={emp.id}>
                                         <td>
@@ -396,6 +551,52 @@ function AdminDashboard() {
                                             <strong>{emp.sickAvailable}</strong>
                                         </td>
                                         <td>
+                                            <div className="other-quota-cell">
+                                                <span>
+                                                    {otherApp} / {otherPen} /{" "}
+                                                    <strong>{otherAvail}</strong>{" "}
+                                                    <span className="quota-cap">(of {otherEnt})</span>
+                                                </span>
+                                                {isAdmin && !isEditing && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn-link-sm"
+                                                        onClick={() => {
+                                                            setQuotaMessage("");
+                                                            setEditingQuotaId(emp.id);
+                                                            setQuotaDraft(String(otherEnt));
+                                                        }}
+                                                    >
+                                                        Edit
+                                                    </button>
+                                                )}
+                                                {isAdmin && isEditing && (
+                                                    <div className="inline-quota-edit">
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            value={quotaDraft}
+                                                            onChange={(e) => setQuotaDraft(e.target.value)}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            className="btn-save-sm"
+                                                            onClick={() => handleSaveOtherQuota(emp.id)}
+                                                        >
+                                                            Save
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="btn-cancel-sm"
+                                                            onClick={() => setEditingQuotaId(null)}
+                                                        >
+                                                            ✕
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </td>
+                                        <td>
                                             <strong>{totalAvail}</strong>
                                         </td>
                                     </tr>
@@ -405,6 +606,123 @@ function AdminDashboard() {
                     </table>
                 </div>
             </section>
+
+            {isAdmin && (
+                <section className="admin-section">
+                    <h2>Leave Policy &amp; Other Leave Categories</h2>
+                    {policySavedMsg && <p className="success-message">{policySavedMsg}</p>}
+                    <form className="policy-form" onSubmit={handleSavePolicy}>
+                        <div className="form-row">
+                            <div className="form-group">
+                                <label htmlFor="casualDefault">Default Casual Entitlement</label>
+                                <input
+                                    id="casualDefault"
+                                    type="number"
+                                    min="0"
+                                    value={casualDefault}
+                                    onChange={(e) => {
+                                        setPolicySavedMsg("");
+                                        setCasualDefault(e.target.value);
+                                    }}
+                                    required
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="sickDefault">Default Sick Entitlement</label>
+                                <input
+                                    id="sickDefault"
+                                    type="number"
+                                    min="0"
+                                    value={sickDefault}
+                                    onChange={(e) => {
+                                        setPolicySavedMsg("");
+                                        setSickDefault(e.target.value);
+                                    }}
+                                    required
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="otherDefault">Default Other Leave Entitlement</label>
+                                <input
+                                    id="otherDefault"
+                                    type="number"
+                                    min="0"
+                                    value={otherDefault}
+                                    onChange={(e) => {
+                                        setPolicySavedMsg("");
+                                        setOtherDefault(e.target.value);
+                                    }}
+                                    required
+                                />
+                            </div>
+                        </div>
+
+                        <div className="form-group">
+                            <label>Other Leave Categories</label>
+                            <div className="holiday-form">
+                                <input
+                                    type="text"
+                                    placeholder="Add new category (e.g., Sabbatical)"
+                                    value={newCategoryName}
+                                    onChange={(e) => setNewCategoryName(e.target.value)}
+                                />
+                                <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    onClick={handleAddCategory}
+                                >
+                                    Add Category
+                                </button>
+                            </div>
+
+                            {categories.length > 0 && (
+                                <ul className="compact-list">
+                                    {categories.map((cat) => (
+                                        <li key={cat.name} className="compact-item">
+                                            <span>
+                                                <strong>{cat.name}</strong>{" "}
+                                                <span
+                                                    className={`status-badge ${
+                                                        cat.isActive ? "status-approved" : "status-cancelled"
+                                                    }`}
+                                                >
+                                                    {cat.isActive ? "Active" : "Inactive"}
+                                                </span>
+                                            </span>
+                                            <div className="review-actions">
+                                                <button
+                                                    type="button"
+                                                    className="btn-secondary btn-xs"
+                                                    onClick={() => handleToggleCategory(cat.name)}
+                                                >
+                                                    {cat.isActive ? "Disable" : "Enable"}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="btn-cancel-sm"
+                                                    onClick={() => handleRemoveCategory(cat.name)}
+                                                >
+                                                    Remove
+                                                </button>
+                                            </div>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
+
+                        <div className="form-actions">
+                            <button
+                                type="submit"
+                                className="btn-primary"
+                                disabled={policyLoading}
+                            >
+                                {policyLoading ? "Saving..." : "Save Policy"}
+                            </button>
+                        </div>
+                    </form>
+                </section>
+            )}
 
             <section className="history-section">
                 <div className="section-header-row">
@@ -429,6 +747,7 @@ function AdminDashboard() {
                             <option value="ALL">All Leave Types</option>
                             <option value="Casual Leave">Casual Leave</option>
                             <option value="Sick Leave">Sick Leave</option>
+                            <option value="Other Leave">Other Leave</option>
                         </select>
 
                         <select
@@ -455,15 +774,14 @@ function AdminDashboard() {
                                 <div>
                                     <div className="history-title-row">
                                         <strong>{item.employeeName}</strong> ({item.employeeId}) •{" "}
-                                        <span
-                                            className={
-                                                item.leaveType === "Sick Leave"
-                                                    ? "type-badge badge-sick"
-                                                    : "type-badge badge-casual"
-                                            }
-                                        >
+                                        <span className={getLeaveBadgeClass(item.leaveType)}>
                                             {item.leaveType}
-                                        </span>{" "}
+                                        </span>
+                                        {item.otherCategory && (
+                                            <span className="category-chip">
+                                                {item.otherCategory}
+                                            </span>
+                                        )}
                                         • {item.days} day(s)
                                         <span
                                             className={`status-badge status-${item.status.toLowerCase()}`}

@@ -35,6 +35,20 @@ function getMondayIndex(jsDay) {
   return (jsDay + 6) % 7;
 }
 
+function getLeavePillClass(leaveType) {
+  if (leaveType === "Sick Leave") return "pill-sick";
+  if (leaveType === "Other Leave") return "pill-other";
+  return "pill-casual";
+}
+
+function formatLeaveShort(lv) {
+  if (lv.leaveType === "Sick Leave") return "Sick";
+  if (lv.leaveType === "Other Leave") {
+    return lv.otherCategory ? `Other: ${lv.otherCategory}` : "Other";
+  }
+  return "Casual";
+}
+
 function CalendarView() {
   const dispatch = useDispatch();
   const {
@@ -309,7 +323,7 @@ function CalendarView() {
             type="button"
             className="btn-secondary"
             disabled={calendarLoading}
-            onClick={() => dispatch(fetchCalendar())}
+            onClick={() => dispatch(fetchCalendar(activeYear))}
           >
             {calendarLoading ? "Refreshing..." : "Refresh"}
           </button>
@@ -331,7 +345,14 @@ function CalendarView() {
             <button
               type="button"
               className="btn-secondary"
-              onClick={() => setMonthIndex((m) => (m === 0 ? 11 : m - 1))}
+              onClick={() => {
+                if (monthIndex === 0) {
+                  setMonthIndex(11);
+                  dispatch(fetchCalendar(activeYear - 1));
+                } else {
+                  setMonthIndex((m) => m - 1);
+                }
+              }}
             >
               Prev
             </button>
@@ -341,7 +362,14 @@ function CalendarView() {
             <button
               type="button"
               className="btn-secondary"
-              onClick={() => setMonthIndex((m) => (m === 11 ? 0 : m + 1))}
+              onClick={() => {
+                if (monthIndex === 11) {
+                  setMonthIndex(0);
+                  dispatch(fetchCalendar(activeYear + 1));
+                } else {
+                  setMonthIndex((m) => m + 1);
+                }
+              }}
             >
               Next
             </button>
@@ -365,6 +393,9 @@ function CalendarView() {
             </span>
             <span className="legend-item">
               <i className="legend-dot dot-sick" /> Sick Leave
+            </span>
+            <span className="legend-item">
+              <i className="legend-dot dot-other" /> Other Leave
             </span>
           </div>
         </div>
@@ -400,14 +431,14 @@ function CalendarView() {
                 {cell.leavesOnDay.map((lv) => (
                   <div
                     key={`${cell.dateStr}-${lv.id}`}
-                    className={`cell-pill ${
-                      lv.leaveType === "Sick Leave" ? "pill-sick" : "pill-casual"
-                    }`}
-                    title={`${lv.employeeName}: ${lv.leaveType} (${lv.reason})`}
+                    className={`cell-pill ${getLeavePillClass(lv.leaveType)}`}
+                    title={`${lv.employeeName}: ${lv.leaveType}${lv.otherCategory ? ` (${lv.otherCategory})` : ""} — ${lv.reason}`}
                   >
                     {currentUser.role === "employee"
-                      ? lv.leaveType
-                      : `${lv.employeeName} (${lv.leaveType === "Sick Leave" ? "Sick" : "Casual"})`}
+                      ? lv.otherCategory
+                        ? `${lv.leaveType} (${lv.otherCategory})`
+                        : lv.leaveType
+                      : `${lv.employeeName} (${formatLeaveShort(lv)})`}
                   </div>
                 ))}
               </div>

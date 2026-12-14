@@ -57,7 +57,8 @@ function Login() {
                         <li><code>jane.smith@company.com</code> — 0 sick leaves left</li>
                         <li><code>alex.carter@company.com</code> — 0 total leaves left</li>
                         <li><code>admin@company.com</code> — Admin (password: <code>admin123</code>)</li>
-                        <li><code>manager@company.com</code> — Manager (password: <code>manager123</code>)</li>
+                        <li><code>manager@company.com</code> — Manager 1 (password: <code>manager123</code>)</li>
+                        <li><code>manager2@company.com</code> — Manager 2 (password: <code>manager123</code>)</li>
                     </ul>
                 </div>
             </div>
