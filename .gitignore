@@ -1,0 +1,15 @@
+# Python / FastAPI
+venv/
+__pycache__/
+*.py[cod]
+.env
+
+# Node / React
+node_modules/
+dist/
+*.local
+
+# OS / Editors
+.DS_Store
+.vscode/*
+!.vscode/extensions.json

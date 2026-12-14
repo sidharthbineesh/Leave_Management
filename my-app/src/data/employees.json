@@ -1,0 +1,80 @@
+[
+  {
+    "id": "EMP001",
+    "name": "John Doe",
+    "email": "john.doe@company.com",
+    "password": "password123",
+    "sickLeaveQuota": 5,
+    "sickLeavesTaken": 2,
+    "casualLeaveQuota": 10,
+    "casualLeavesTaken": 3,
+    "leaveHistory": [
+      {
+        "id": "LV-101",
+        "leaveType": "Sick Leave",
+        "startDate": "2026-10-12",
+        "days": 2,
+        "reason": "Seasonal fever"
+      },
+      {
+        "id": "LV-102",
+        "leaveType": "Casual Leave",
+        "startDate": "2026-11-04",
+        "days": 3,
+        "reason": "Family trip"
+      }
+    ]
+  },
+  {
+    "id": "EMP002",
+    "name": "Jane Smith",
+    "email": "jane.smith@company.com",
+    "password": "password123",
+    "sickLeaveQuota": 5,
+    "sickLeavesTaken": 5,
+    "casualLeaveQuota": 10,
+    "casualLeavesTaken": 4,
+    "leaveHistory": [
+      {
+        "id": "LV-201",
+        "leaveType": "Sick Leave",
+        "startDate": "2026-09-18",
+        "days": 5,
+        "reason": "Recovery from flu"
+      },
+      {
+        "id": "LV-202",
+        "leaveType": "Casual Leave",
+        "startDate": "2026-11-20",
+        "days": 4,
+        "reason": "Personal errands"
+      }
+    ]
+  },
+  {
+    "id": "EMP003",
+    "name": "Alex Carter",
+    "email": "alex.carter@company.com",
+    "password": "password123",
+    "sickLeaveQuota": 5,
+    "sickLeavesTaken": 5,
+    "casualLeaveQuota": 10,
+    "casualLeavesTaken": 10,
+    "leaveHistory": [
+      {
+        "id": "LV-301",
+        "leaveType": "Sick Leave",
+        "startDate": "2026-08-10",
+        "days": 5,
+        "reason": "Medical rest"
+      },
+      {
+        "id": "LV-302",
+        "leaveType": "Casual Leave",
+        "startDate": "2026-10-01",
+        "days": 10,
+        "reason": "Annual vacation"
+      }
+    ]
+  }
+]
