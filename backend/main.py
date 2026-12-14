@@ -1,4 +1,6 @@
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Depends, status, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -10,6 +12,7 @@ from calendar_utils import calculate_leave_days, get_effective_schedule
 from auth import (
     create_access_token,
     get_current_user,
+    hash_password,
     require_roles,
     verify_password,
 )
@@ -24,8 +27,27 @@ from db import (
     users_collection,
     leaves_collection,
     policies_collection,
+    resets_collection,
+    teams_collection,
+    notices_collection,
 )
-app= FastAPI(title="Leave Management API")
+
+_last_reset_year: Optional[int] = None
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        balances_collection.create_index([("employeeId", 1), ("year", 1)], unique=True)
+        resets_collection.create_index("year", unique=True)
+        ensure_current_year_reset()
+    except PyMongoError:
+        # Startup check should not crash app boot if DB is temporarily unreachable
+        pass
+    yield
+
+
+app = FastAPI(title="Leave Management API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -97,8 +119,178 @@ class EmployeeOtherQuotaRequest(BaseModel):
     otherEntitlement: int
 
 
+class AnnualResetRequest(BaseModel):
+    targetYear: Optional[int] = None
+
+
+class AdminUserCreateRequest(BaseModel):
+    empId: str
+    name: str
+    email: str
+    password: str
+    role: Literal["employee", "manager", "admin"] = "employee"
+    team: str = ""
+
+
+class AdminUserUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    role: Optional[Literal["employee", "manager", "admin"]] = None
+    team: Optional[str] = None
+    isActive: Optional[bool] = None
+    password: Optional[str] = None
+
+
+class TeamCreateRequest(BaseModel):
+    name: str
+
+
+class NoticeCreateRequest(BaseModel):
+    title: str
+    message: str
+    isActive: bool = True
+
+
+class NoticeUpdateRequest(BaseModel):
+    isActive: bool
+
+
 def get_current_year()->int:
     return datetime.now(timezone.utc).year
+
+
+def run_annual_reset(target_year: int, actor_id: str = "SYSTEM") -> dict:
+    """Idempotently close all open leave years prior to target_year and allocate target_year balances."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    cancelled_pending_count = 0
+
+    # 1. Auto-cancel any leftover Pending leaves from years prior to target_year
+    stale_pending = list(
+        leaves_collection.find({"year": {"$lt": target_year}, "status": "Pending"})
+    )
+    for lv in stale_pending:
+        updated_lv = leaves_collection.find_one_and_update(
+            {"_id": lv["_id"], "status": "Pending"},
+            {
+                "$set": {
+                    "status": "Cancelled",
+                    "reviewedBy": actor_id,
+                    "reviewedAt": now_iso,
+                    "reviewComment": "Auto-cancelled during annual year-end close",
+                }
+            },
+        )
+        if updated_lv:
+            cancelled_pending_count += 1
+            prefix = get_leave_prefix(lv["leaveType"])
+            balances_collection.update_one(
+                {"employeeId": lv["employeeId"], "year": lv["year"], "isClosed": False},
+                {"$inc": {f"{prefix}Pending": -lv["days"]}},
+            )
+
+    # 2. Close every open balance from prior years and record expired unused leaves
+    closed_balances_count = 0
+    open_prior_balances = list(
+        balances_collection.find({"year": {"$lt": target_year}, "isClosed": False})
+    )
+    for bal in open_prior_balances:
+        casual_expired = max(0, bal.get("casualEntitlement", 0) - bal.get("casualApproved", 0))
+        sick_expired = max(0, bal.get("sickEntitlement", 0) - bal.get("sickApproved", 0))
+        other_expired = max(0, bal.get("otherEntitlement", 0) - bal.get("otherApproved", 0))
+
+        closed_doc = balances_collection.find_one_and_update(
+            {"_id": bal["_id"], "isClosed": False},
+            {
+                "$set": {
+                    "casualPending": 0,
+                    "sickPending": 0,
+                    "otherPending": 0,
+                    "casualExpired": casual_expired,
+                    "sickExpired": sick_expired,
+                    "otherExpired": other_expired,
+                    "isClosed": True,
+                    "closedAt": now_iso,
+                }
+            },
+        )
+        if closed_doc:
+            closed_balances_count += 1
+
+    # 3. Create target_year allocations using current policy defaults without overwriting existing rows
+    policy = get_or_create_policy()
+    active_users = list(users_collection.find({"isActive": True}, {"empId": 1}))
+    created_allocations_count = 0
+    existing_allocations_count = 0
+
+    for user in active_users:
+        result = balances_collection.update_one(
+            {"employeeId": user["empId"], "year": target_year},
+            {
+                "$setOnInsert": {
+                    "employeeId": user["empId"],
+                    "year": target_year,
+                    "casualEntitlement": policy["defaultCasualEntitlement"],
+                    "casualApproved": 0,
+                    "casualPending": 0,
+                    "casualExpired": 0,
+                    "sickEntitlement": policy["defaultSickEntitlement"],
+                    "sickApproved": 0,
+                    "sickPending": 0,
+                    "sickExpired": 0,
+                    "otherEntitlement": policy["defaultOtherEntitlement"],
+                    "otherApproved": 0,
+                    "otherPending": 0,
+                    "otherExpired": 0,
+                    "isClosed": False,
+                    "closedAt": None,
+                }
+            },
+            upsert=True,
+        )
+        if result.upserted_id is not None:
+            created_allocations_count += 1
+        else:
+            existing_allocations_count += 1
+
+    resets_collection.update_one(
+        {"year": target_year},
+        {
+            "$setOnInsert": {"year": target_year, "firstExecutedAt": now_iso},
+            "$set": {"lastExecutedAt": now_iso, "lastActorId": actor_id},
+            "$inc": {"executionCount": 1},
+        },
+        upsert=True,
+    )
+
+    if closed_balances_count > 0 or created_allocations_count > 0 or actor_id != "SYSTEM":
+        log_audit(
+            actor_id,
+            "ANNUAL_RESET",
+            str(target_year),
+            (
+                f"Closed={closed_balances_count}, CancelledPending={cancelled_pending_count}, "
+                f"Created={created_allocations_count}, Existing={existing_allocations_count}"
+            ),
+        )
+
+    return {
+        "targetYear": target_year,
+        "closedBalancesCount": closed_balances_count,
+        "cancelledPendingCount": cancelled_pending_count,
+        "createdAllocationsCount": created_allocations_count,
+        "existingAllocationsCount": existing_allocations_count,
+        "executedAt": now_iso,
+        "idempotent": True,
+    }
+
+
+def ensure_current_year_reset() -> int:
+    global _last_reset_year
+    current_year = get_current_year()
+    if _last_reset_year != current_year:
+        run_annual_reset(current_year, actor_id="SYSTEM")
+        _last_reset_year = current_year
+    return current_year
 
 
 def get_leave_prefix(leave_type: str) -> str:
@@ -134,12 +326,32 @@ def get_or_create_policy() -> dict:
     return default_policy
 
 
-def get_or_create_balance(emp_id:str, year:int)->dict:
+def get_or_create_balance(emp_id:str, year:int, create_if_missing: bool = True)->dict:
     balance=balances_collection.find_one({"employeeId":emp_id, "year":year})
     if balance:
         return balance
 
     policy = get_or_create_policy()
+    if not create_if_missing:
+        return {
+            "employeeId": emp_id,
+            "year": year,
+            "casualEntitlement": 0,
+            "casualApproved": 0,
+            "casualPending": 0,
+            "casualExpired": 0,
+            "sickEntitlement": 0,
+            "sickApproved": 0,
+            "sickPending": 0,
+            "sickExpired": 0,
+            "otherEntitlement": 0,
+            "otherApproved": 0,
+            "otherPending": 0,
+            "otherExpired": 0,
+            "isClosed": True,
+            "closedAt": None,
+        }
+
     new_balance={
         "employeeId": emp_id,
         "year": year,
@@ -156,6 +368,7 @@ def get_or_create_balance(emp_id:str, year:int)->dict:
         "otherPending": 0,
         "otherExpired": 0,
         "isClosed": False,
+        "closedAt": None,
     }
 
     balances_collection.insert_one(new_balance)
@@ -194,18 +407,32 @@ def serialize_leave(doc: dict) -> dict:
         "createdAt": doc.get("createdAt", ""),
     }
 
-def serialize_user(user_doc: dict, year: int, include_history: bool = True) -> dict:
-    bal = get_or_create_balance(user_doc["empId"], year)
+def serialize_user(
+    user_doc: dict,
+    year: int,
+    include_history: bool = True,
+    create_if_missing: bool = True,
+) -> dict:
+    bal = get_or_create_balance(
+        user_doc["empId"], year, create_if_missing=create_if_missing
+    )
+    is_closed = bool(bal.get("isClosed", False))
     casual_available = (
-        bal["casualEntitlement"] - bal["casualApproved"] - bal["casualPending"]
+        0
+        if is_closed
+        else bal["casualEntitlement"] - bal["casualApproved"] - bal["casualPending"]
     )
     sick_available = (
-        bal["sickEntitlement"] - bal["sickApproved"] - bal["sickPending"]
+        0
+        if is_closed
+        else bal["sickEntitlement"] - bal["sickApproved"] - bal["sickPending"]
     )
     other_entitlement = bal.get("otherEntitlement", 0)
     other_approved = bal.get("otherApproved", 0)
     other_pending = bal.get("otherPending", 0)
-    other_available = other_entitlement - other_approved - other_pending
+    other_available = (
+        0 if is_closed else other_entitlement - other_approved - other_pending
+    )
 
     user_data = {
         "id": user_doc["empId"],
@@ -215,17 +442,22 @@ def serialize_user(user_doc: dict, year: int, include_history: bool = True) -> d
         "team": user_doc.get("team", ""),
         "workingWeekdays": get_effective_schedule(user_doc)["workingWeekdays"],
         "year": year,
+        "isClosed": is_closed,
+        "closedAt": bal.get("closedAt"),
         "casualEntitlement": bal["casualEntitlement"],
         "casualApproved": bal["casualApproved"],
         "casualPending": bal["casualPending"],
+        "casualExpired": bal.get("casualExpired", 0),
         "casualAvailable": max(0, casual_available),
         "sickEntitlement": bal["sickEntitlement"],
         "sickApproved": bal["sickApproved"],
         "sickPending": bal["sickPending"],
+        "sickExpired": bal.get("sickExpired", 0),
         "sickAvailable": max(0, sick_available),
         "otherEntitlement": other_entitlement,
         "otherApproved": other_approved,
         "otherPending": other_pending,
+        "otherExpired": bal.get("otherExpired", 0),
         "otherAvailable": max(0, other_available),
     }
 
@@ -240,6 +472,15 @@ def serialize_user(user_doc: dict, year: int, include_history: bool = True) -> d
         user_data["otherLeaveHistory"] = [
             h for h in all_history if h["leaveType"] == "Other Leave"
         ]
+        bal_years = balances_collection.distinct(
+            "year", {"employeeId": user_doc["empId"]}
+        )
+        leave_years = leaves_collection.distinct(
+            "year", {"employeeId": user_doc["empId"]}
+        )
+        user_data["availableYears"] = sorted(
+            {get_current_year(), *bal_years, *leave_years}, reverse=True
+        )
 
     return user_data
     
@@ -264,16 +505,27 @@ def login(payload: LoginRequest):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     token= create_access_token(user_doc["empId"], user_doc["role"])
-    year=get_current_year()
+    year = ensure_current_year_reset()
     return {
         "token":token,
         "user": serialize_user(user_doc,year, include_history=True),
     }
 
 @app.get("/api/me")
-def get_me(current_user: dict = Depends(get_current_user)):
-    year=get_current_year()
-    return { "user": serialize_user(current_user,year, include_history=True)}
+def get_me(
+    year: Optional[int] = Query(None),
+    current_user: dict = Depends(get_current_user),
+):
+    current_year = ensure_current_year_reset()
+    target_year = year or current_year
+    return {
+        "user": serialize_user(
+            current_user,
+            target_year,
+            include_history=True,
+            create_if_missing=(target_year == current_year),
+        )
+    }
 
 
 def create_leave_record(
@@ -313,7 +565,7 @@ def create_leave_record(
 
     calc = calculate_leave_days(start_date, end_date, target_user, include_weekends)
 
-    current_year = get_current_year()
+    current_year = ensure_current_year_reset()
     if calc["year"] != current_year:
         raise HTTPException(
             status_code=400,
@@ -420,20 +672,32 @@ def apply_leave(
 def cancel_pending_leave(
     leave_id: str, current_user: dict= Depends(get_current_user)
 ):
+    ensure_current_year_reset()
     now_iso= datetime.now(timezone.utc).isoformat()
     emp_id= current_user["empId"]
+    existing = leaves_collection.find_one({"leaveId": leave_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Leave request not found.")
+    if existing["employeeId"] != emp_id:
+        raise HTTPException(status_code=403, detail="You can only cancel your own leave.")
+    if existing.get("status") != "Pending":
+        raise HTTPException(status_code=400, detail="Only Pending requests can be cancelled.")
+
+    bal = balances_collection.find_one(
+        {"employeeId": emp_id, "year": existing["year"]}
+    )
+    if bal and bal.get("isClosed"):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot cancel leave requests from a closed leave year.",
+        )
+
     cancelled_leave= leaves_collection.find_one_and_update(
         {"leaveId": leave_id, "employeeId": emp_id, "status": "Pending"},
         {"$set": {"status": "Cancelled", "reviewedAt": now_iso}},
         return_document=ReturnDocument.AFTER,
     )
-
     if not cancelled_leave:
-        existing= leaves_collection.find_one({"leaveId": leave_id})
-        if not existing:
-            raise HTTPException(status_code=404, detail="Leave request not found.")
-        if existing["employeeId"]!=emp_id:
-            raise HTTPException(status_code=403, detail="You can only cancel your own leave.")
         raise HTTPException(status_code=400, detail="Only Pending requests can be cancelled.")
     
     prefix = get_leave_prefix(cancelled_leave["leaveType"])
@@ -444,7 +708,8 @@ def cancel_pending_leave(
     log_audit(
         emp_id,
         "CANCEL_LEAVE",
-        leave_id,f"Released {cancelled_leave["days"]} {prefix} pending day(s)",
+        leave_id,
+        f"Released {cancelled_leave['days']} {prefix} pending day(s)",
     )
 
     return {
@@ -459,7 +724,7 @@ def cancel_pending_leave(
 def get_approvals_overview(
     current_user: dict = Depends(require_roles("manager", "admin")),
 ):
-    current_year = get_current_year()
+    current_year = ensure_current_year_reset()
     is_admin = current_user["role"] == "admin"
 
     user_filter = (
@@ -539,9 +804,19 @@ def review_leave(
     payload: ReviewLeaveRequest,
     current_user: dict = Depends(require_roles("manager", "admin")),
 ):
+    ensure_current_year_reset()
     leave = leaves_collection.find_one({"leaveId": leave_id})
     if not leave:
         raise HTTPException(status_code=404, detail="Leave request not found.")
+
+    bal = balances_collection.find_one(
+        {"employeeId": leave["employeeId"], "year": leave["year"]}
+    )
+    if bal and bal.get("isClosed"):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot review leave requests from a closed leave year.",
+        )
 
     if leave["employeeId"] == current_user["empId"]:
         raise HTTPException(
@@ -623,7 +898,8 @@ def get_organization_calendar(
     year: Optional[int] = Query(None),
     current_user: dict = Depends(get_current_user),
 ):
-    target_year = year or get_current_year()
+    current_year = ensure_current_year_reset()
+    target_year = year or current_year
     holidays = list(
         holidays_collection.find({"year": target_year}, {"_id": 0}).sort("date", 1)
     )
@@ -710,7 +986,13 @@ def list_schedules(
             {"_id": 0, "empId": 1, "name": 1, "team": 1, "role": 1},
         ).sort("empId", 1)
     )
-    return {"schedules": docs, "users": users}
+    team_names = sorted(
+        {
+            *(t["name"] for t in teams_collection.find({}, {"_id": 0, "name": 1}) if t.get("name")),
+            *(u["team"] for u in users if u.get("team")),
+        }
+    )
+    return {"schedules": docs, "users": users, "teams": team_names}
 
 @app.put("/api/admin/schedules")
 def upsert_schedule(
@@ -860,3 +1142,460 @@ def set_employee_other_entitlement(
         f"Set {year} otherEntitlement to {payload.otherEntitlement}",
     )
     return {"employee": serialize_user(target_user, year, include_history=False)}
+
+
+@app.post("/api/admin/annual-reset")
+def trigger_annual_reset(
+    payload: Optional[AnnualResetRequest] = None,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    current_year = get_current_year()
+    target_year = (payload.targetYear if payload and payload.targetYear else current_year)
+    if target_year > current_year:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot run annual reset for a future year ({target_year}) before January 1.",
+        )
+    summary = run_annual_reset(target_year, actor_id=current_user["empId"])
+    global _last_reset_year
+    if target_year == current_year:
+        _last_reset_year = current_year
+    return summary
+
+
+@app.get("/api/admin/reports/yearly")
+def get_yearly_report(
+    year: Optional[int] = Query(None),
+    current_user: dict = Depends(require_roles("admin")),
+):
+    current_year = ensure_current_year_reset()
+
+    bal_years = balances_collection.distinct("year")
+    leave_years = leaves_collection.distinct("year")
+    reset_years = resets_collection.distinct("year")
+    available_years = sorted(
+        {current_year, *bal_years, *leave_years, *reset_years}, reverse=True
+    )
+    selected_year = year or current_year
+
+    # Include any users who have records in selected_year (even if inactive later) + active users
+    bal_docs = {
+        b["employeeId"]: b
+        for b in balances_collection.find({"year": selected_year})
+    }
+    year_leaves = list(
+        leaves_collection.find({"year": selected_year}).sort("createdAt", -1)
+    )
+    user_ids_in_leaves = {lv["employeeId"] for lv in year_leaves}
+    users_cursor = users_collection.find(
+        {
+            "$or": [
+                {"isActive": True},
+                {"empId": {"$in": list(set(bal_docs.keys()) | user_ids_in_leaves)}},
+            ]
+        }
+    ).sort("empId", 1)
+
+    leave_stats_by_emp: dict[str, dict] = {}
+    for lv in year_leaves:
+        emp_id = lv["employeeId"]
+        stats = leave_stats_by_emp.setdefault(
+            emp_id,
+            {
+                "approvedCount": 0,
+                "pendingCount": 0,
+                "rejectedCount": 0,
+                "cancelledCount": 0,
+                "cancelledDays": 0,
+            },
+        )
+        st = lv.get("status", "Approved")
+        if st == "Approved":
+            stats["approvedCount"] += 1
+        elif st == "Pending":
+            stats["pendingCount"] += 1
+        elif st == "Rejected":
+            stats["rejectedCount"] += 1
+        elif st == "Cancelled":
+            stats["cancelledCount"] += 1
+            stats["cancelledDays"] += lv.get("days", 0)
+
+    employees_report = []
+    totals = {
+        "casualEntitlement": 0,
+        "casualApproved": 0,
+        "casualExpired": 0,
+        "sickEntitlement": 0,
+        "sickApproved": 0,
+        "sickExpired": 0,
+        "otherEntitlement": 0,
+        "otherApproved": 0,
+        "otherExpired": 0,
+        "cancelledCount": 0,
+        "cancelledDays": 0,
+    }
+
+    for user_doc in users_cursor:
+        emp_id = user_doc["empId"]
+        if emp_id not in bal_docs and emp_id not in user_ids_in_leaves and selected_year != current_year:
+            continue
+
+        row = serialize_user(
+            user_doc,
+            selected_year,
+            include_history=False,
+            create_if_missing=(selected_year == current_year),
+        )
+        stats = leave_stats_by_emp.get(
+            emp_id,
+            {
+                "approvedCount": 0,
+                "pendingCount": 0,
+                "rejectedCount": 0,
+                "cancelledCount": 0,
+                "cancelledDays": 0,
+            },
+        )
+        row.update(stats)
+        employees_report.append(row)
+
+        for key in (
+            "casualEntitlement",
+            "casualApproved",
+            "casualExpired",
+            "sickEntitlement",
+            "sickApproved",
+            "sickExpired",
+            "otherEntitlement",
+            "otherApproved",
+            "otherExpired",
+            "cancelledCount",
+            "cancelledDays",
+        ):
+            totals[key] += row.get(key, 0)
+
+    reset_doc = resets_collection.find_one({"year": selected_year}, {"_id": 0})
+    next_reset_doc = resets_collection.find_one({"year": selected_year + 1}, {"_id": 0})
+
+    return {
+        "year": selected_year,
+        "currentYear": current_year,
+        "availableYears": available_years,
+        "isClosed": bool(employees_report) and all(e["isClosed"] for e in employees_report),
+        "resetInfo": reset_doc,
+        "nextYearResetInfo": next_reset_doc,
+        "totals": totals,
+        "employees": employees_report,
+        "leaves": [serialize_leave(doc) for doc in year_leaves],
+    }
+
+
+def serialize_admin_user(user_doc: dict) -> dict:
+    return {
+        "id": user_doc["empId"],
+        "name": user_doc["name"],
+        "email": user_doc["email"],
+        "role": user_doc.get("role", "employee"),
+        "team": user_doc.get("team", ""),
+        "isActive": bool(user_doc.get("isActive", True)),
+    }
+
+
+def get_all_team_names() -> list[str]:
+    team_docs = [t["name"] for t in teams_collection.find({}, {"_id": 0, "name": 1}) if t.get("name")]
+    user_teams = [t for t in users_collection.distinct("team") if t]
+    return sorted({*team_docs, *user_teams})
+
+
+@app.get("/api/admin/users")
+def list_admin_users(current_user: dict = Depends(require_roles("admin"))):
+    users = [
+        serialize_admin_user(u)
+        for u in users_collection.find({}).sort("empId", 1)
+    ]
+    return {"users": users, "teams": get_all_team_names()}
+
+
+@app.post("/api/admin/users")
+def create_admin_user(
+    payload: AdminUserCreateRequest,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    emp_id = payload.empId.strip().upper()
+    name = payload.name.strip()
+    email = payload.email.strip().lower()
+    team = payload.team.strip()
+
+    if not emp_id or not name or not email or not payload.password:
+        raise HTTPException(
+            status_code=400,
+            detail="Employee ID, name, email, and password are required.",
+        )
+    if len(payload.password) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="Password must be at least 6 characters long.",
+        )
+
+    existing = users_collection.find_one(
+        {"$or": [{"empId": emp_id}, {"email": email}]}
+    )
+    if existing:
+        raise HTTPException(
+            status_code=400,
+            detail="An employee with this ID or email already exists.",
+        )
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if team:
+        teams_collection.update_one(
+            {"name": team},
+            {"$setOnInsert": {"name": team, "createdAt": now_iso}},
+            upsert=True,
+        )
+
+    user_doc = {
+        "empId": emp_id,
+        "name": name,
+        "email": email,
+        "passwordHash": hash_password(payload.password),
+        "role": payload.role,
+        "team": team,
+        "isActive": True,
+    }
+    users_collection.insert_one(user_doc)
+
+    current_year = ensure_current_year_reset()
+    get_or_create_balance(emp_id, current_year)
+
+    log_audit(
+        current_user["empId"],
+        "CREATE_USER",
+        emp_id,
+        f"{name} ({payload.role}, team={team or 'Unassigned'})",
+    )
+    return {"user": serialize_admin_user(user_doc), "teams": get_all_team_names()}
+
+
+@app.patch("/api/admin/users/{emp_id}")
+def update_admin_user(
+    emp_id: str,
+    payload: AdminUserUpdateRequest,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    target = users_collection.find_one({"empId": emp_id})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    if emp_id == current_user["empId"]:
+        if payload.isActive is False:
+            raise HTTPException(
+                status_code=400, detail="You cannot deactivate your own admin account."
+            )
+        if payload.role is not None and payload.role != "admin":
+            raise HTTPException(
+                status_code=400, detail="You cannot remove your own admin role."
+            )
+
+    updates: dict = {}
+    if payload.name is not None:
+        cleaned_name = payload.name.strip()
+        if not cleaned_name:
+            raise HTTPException(status_code=400, detail="Name cannot be empty.")
+        updates["name"] = cleaned_name
+
+    if payload.email is not None:
+        cleaned_email = payload.email.strip().lower()
+        if not cleaned_email:
+            raise HTTPException(status_code=400, detail="Email cannot be empty.")
+        conflict = users_collection.find_one(
+            {"email": cleaned_email, "empId": {"$ne": emp_id}}
+        )
+        if conflict:
+            raise HTTPException(
+                status_code=400, detail="Another user already uses that email."
+            )
+        updates["email"] = cleaned_email
+
+    if payload.role is not None:
+        updates["role"] = payload.role
+
+    if payload.team is not None:
+        cleaned_team = payload.team.strip()
+        updates["team"] = cleaned_team
+        if cleaned_team:
+            teams_collection.update_one(
+                {"name": cleaned_team},
+                {
+                    "$setOnInsert": {
+                        "name": cleaned_team,
+                        "createdAt": datetime.now(timezone.utc).isoformat(),
+                    }
+                },
+                upsert=True,
+            )
+
+    if payload.isActive is not None:
+        updates["isActive"] = bool(payload.isActive)
+
+    if payload.password:
+        if len(payload.password) < 6:
+            raise HTTPException(
+                status_code=400,
+                detail="New password must be at least 6 characters long.",
+            )
+        updates["passwordHash"] = hash_password(payload.password)
+
+    if not updates:
+        return {"user": serialize_admin_user(target), "teams": get_all_team_names()}
+
+    updated = users_collection.find_one_and_update(
+        {"empId": emp_id},
+        {"$set": updates},
+        return_document=ReturnDocument.AFTER,
+    )
+    if updated and updated.get("isActive", True):
+        get_or_create_balance(emp_id, ensure_current_year_reset())
+
+    summary_fields = ", ".join(
+        f"{k}={updates[k]}" for k in updates if k != "passwordHash"
+    )
+    if "passwordHash" in updates:
+        summary_fields = (
+            f"{summary_fields}, passwordReset=True" if summary_fields else "passwordReset=True"
+        )
+    log_audit(current_user["empId"], "UPDATE_USER", emp_id, summary_fields)
+    return {"user": serialize_admin_user(updated), "teams": get_all_team_names()}
+
+
+@app.post("/api/admin/teams")
+def create_team(
+    payload: TeamCreateRequest,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    team_name = payload.name.strip()
+    if not team_name:
+        raise HTTPException(status_code=400, detail="Team name is required.")
+    if teams_collection.find_one({"name": team_name}):
+        raise HTTPException(status_code=400, detail="Team already exists.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    teams_collection.insert_one({"name": team_name, "createdAt": now_iso})
+    log_audit(current_user["empId"], "CREATE_TEAM", team_name, "Added team")
+    return {"teams": get_all_team_names()}
+
+
+@app.delete("/api/admin/teams/{team_name}")
+def delete_team(
+    team_name: str,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    cleaned = team_name.strip()
+    in_use = users_collection.find_one({"team": cleaned, "isActive": True})
+    if in_use:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Reassign active employees from '{cleaned}' before deleting it.",
+        )
+    deleted = teams_collection.find_one_and_delete({"name": cleaned})
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Team not found.")
+    log_audit(current_user["empId"], "DELETE_TEAM", cleaned, "Removed team")
+    return {"teams": get_all_team_names()}
+
+
+@app.get("/api/notices")
+def list_active_notices(current_user: dict = Depends(get_current_user)):
+    docs = list(
+        notices_collection.find({"isActive": True}, {"_id": 0}).sort("createdAt", -1)
+    )
+    return {"notices": docs}
+
+
+@app.get("/api/admin/notices")
+def list_all_notices(current_user: dict = Depends(require_roles("admin"))):
+    docs = list(notices_collection.find({}, {"_id": 0}).sort("createdAt", -1))
+    return {"notices": docs}
+
+
+@app.post("/api/admin/notices")
+def create_notice(
+    payload: NoticeCreateRequest,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    title = payload.title.strip()
+    message = payload.message.strip()
+    if not title or not message:
+        raise HTTPException(
+            status_code=400, detail="Notice title and message are required."
+        )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "noticeId": f"NOT-{int(datetime.now(timezone.utc).timestamp() * 1000)}-{uuid4().hex[:4]}",
+        "title": title,
+        "message": message,
+        "isActive": bool(payload.isActive),
+        "createdBy": current_user["empId"],
+        "createdAt": now_iso,
+    }
+    notices_collection.insert_one(doc)
+    log_audit(current_user["empId"], "CREATE_NOTICE", doc["noticeId"], title)
+    doc.pop("_id", None)
+    return {"notice": doc}
+
+
+@app.patch("/api/admin/notices/{notice_id}")
+def update_notice_status(
+    notice_id: str,
+    payload: NoticeUpdateRequest,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    updated = notices_collection.find_one_and_update(
+        {"noticeId": notice_id},
+        {"$set": {"isActive": bool(payload.isActive)}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Notice not found.")
+    updated.pop("_id", None)
+    log_audit(
+        current_user["empId"],
+        "UPDATE_NOTICE",
+        notice_id,
+        f"isActive={updated['isActive']}",
+    )
+    return {"notice": updated}
+
+
+@app.delete("/api/admin/notices/{notice_id}")
+def delete_notice(
+    notice_id: str,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    deleted = notices_collection.find_one_and_delete({"noticeId": notice_id})
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Notice not found.")
+    log_audit(
+        current_user["empId"], "DELETE_NOTICE", notice_id, deleted.get("title", "")
+    )
+    return {"deleted": notice_id}
+
+
+@app.get("/api/admin/audit-logs")
+def get_audit_logs(
+    action: Optional[str] = Query(None),
+    actorId: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+    current_user: dict = Depends(require_roles("admin")),
+):
+    query: dict = {}
+    if action and action != "ALL":
+        query["action"] = action
+    if actorId and actorId != "ALL":
+        query["actorId"] = actorId
+
+    cursor = audit_collection.find(query, {"_id": 0}).sort("createdAt", -1)
+    logs = list(cursor)[:limit]
+    actions = sorted(a for a in audit_collection.distinct("action") if a)
+    actors = sorted(a for a in audit_collection.distinct("actorId") if a)
+    return {"logs": logs, "actions": actions, "actors": actors}

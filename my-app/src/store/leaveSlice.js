@@ -212,6 +212,7 @@ export const fetchAdminCalendarConfig = createAsyncThunk(
                 holidays: holidayRes.holidays || [],
                 schedules: scheduleRes.schedules || [],
                 scheduleUsers: scheduleRes.users || [],
+                scheduleTeams: scheduleRes.teams || [],
             };
         } catch (err) {
             return rejectWithValue(err.message || "Unable to load calendar config.");
@@ -346,6 +347,226 @@ export const updateEmployeeOtherEntitlement = createAsyncThunk(
 );
 
 
+export const fetchMyYearSummary = createAsyncThunk(
+    "leaves/fetchMyYearSummary",
+    async (year, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const suffix = year ? `?year=${year}` : "";
+            const data = await requestJson(`${API_BASE_URL}/me${suffix}`, { token });
+            return data.user;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load year summary.");
+        }
+    }
+);
+
+export const fetchYearlyReport = createAsyncThunk(
+    "leaves/fetchYearlyReport",
+    async (year = null, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const suffix = year ? `?year=${year}` : "";
+            return await requestJson(`${API_BASE_URL}/admin/reports/yearly${suffix}`, {
+                token,
+            });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load yearly report.");
+        }
+    }
+);
+
+export const triggerAnnualReset = createAsyncThunk(
+    "leaves/triggerAnnualReset",
+    async (targetYear = null, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(`${API_BASE_URL}/admin/annual-reset`, {
+                method: "POST",
+                token,
+                body: JSON.stringify(targetYear ? { targetYear } : {}),
+            });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to run annual leave reset.");
+        }
+    }
+);
+
+export const fetchAdminUsers = createAsyncThunk(
+    "leaves/fetchAdminUsers",
+    async (_, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(`${API_BASE_URL}/admin/users`, { token });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load users.");
+        }
+    }
+);
+
+export const createAdminUser = createAsyncThunk(
+    "leaves/createAdminUser",
+    async ({ empId, name, email, password, role, team }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(`${API_BASE_URL}/admin/users`, {
+                method: "POST",
+                token,
+                body: JSON.stringify({ empId, name, email, password, role, team }),
+            });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to create user.");
+        }
+    }
+);
+
+export const updateAdminUser = createAsyncThunk(
+    "leaves/updateAdminUser",
+    async ({ empId, updates }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(
+                `${API_BASE_URL}/admin/users/${encodeURIComponent(empId)}`,
+                {
+                    method: "PATCH",
+                    token,
+                    body: JSON.stringify(updates),
+                }
+            );
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to update user.");
+        }
+    }
+);
+
+export const createTeam = createAsyncThunk(
+    "leaves/createTeam",
+    async (name, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(`${API_BASE_URL}/admin/teams`, {
+                method: "POST",
+                token,
+                body: JSON.stringify({ name }),
+            });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to create team.");
+        }
+    }
+);
+
+export const deleteTeam = createAsyncThunk(
+    "leaves/deleteTeam",
+    async (teamName, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(
+                `${API_BASE_URL}/admin/teams/${encodeURIComponent(teamName)}`,
+                { method: "DELETE", token }
+            );
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to delete team.");
+        }
+    }
+);
+
+export const fetchNotices = createAsyncThunk(
+    "leaves/fetchNotices",
+    async (_, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/notices`, { token });
+            return data.notices || [];
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load notices.");
+        }
+    }
+);
+
+export const fetchAdminNotices = createAsyncThunk(
+    "leaves/fetchAdminNotices",
+    async (_, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/admin/notices`, { token });
+            return data.notices || [];
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load admin notices.");
+        }
+    }
+);
+
+export const createNotice = createAsyncThunk(
+    "leaves/createNotice",
+    async ({ title, message, isActive = true }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/admin/notices`, {
+                method: "POST",
+                token,
+                body: JSON.stringify({ title, message, isActive }),
+            });
+            return data.notice;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to create notice.");
+        }
+    }
+);
+
+export const updateNoticeStatus = createAsyncThunk(
+    "leaves/updateNoticeStatus",
+    async ({ noticeId, isActive }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(
+                `${API_BASE_URL}/admin/notices/${encodeURIComponent(noticeId)}`,
+                {
+                    method: "PATCH",
+                    token,
+                    body: JSON.stringify({ isActive }),
+                }
+            );
+            return data.notice;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to update notice.");
+        }
+    }
+);
+
+export const deleteNotice = createAsyncThunk(
+    "leaves/deleteNotice",
+    async (noticeId, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            await requestJson(
+                `${API_BASE_URL}/admin/notices/${encodeURIComponent(noticeId)}`,
+                { method: "DELETE", token }
+            );
+            return noticeId;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to delete notice.");
+        }
+    }
+);
+
+export const fetchAuditLogs = createAsyncThunk(
+    "leaves/fetchAuditLogs",
+    async ({ action = "ALL", actorId = "ALL", limit = 100 } = {}, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const params = new URLSearchParams({ limit: String(limit) });
+            if (action && action !== "ALL") params.set("action", action);
+            if (actorId && actorId !== "ALL") params.set("actorId", actorId);
+            return await requestJson(`${API_BASE_URL}/admin/audit-logs?${params.toString()}`, {
+                token,
+            });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load audit logs.");
+        }
+    }
+);
+
+
 const initialState = {
     token: localStorage.getItem(TOKEN_KEY) || null,
     currentUser: null,
@@ -369,11 +590,34 @@ const initialState = {
     adminHolidays: [],
     adminSchedules: [],
     scheduleUsers: [],
+    scheduleTeams: [],
     configLoading: false,
     configError: null,
     policy: null,
     policyLoading: false,
     policyError: null,
+    myYearSummary: null,
+    myYearLoading: false,
+    myYearError: null,
+    yearlyReport: null,
+    yearlyReportLoading: false,
+    yearlyReportError: null,
+    resetLoading: false,
+    resetResult: null,
+    resetError: null,
+    adminUsers: [],
+    teams: [],
+    usersLoading: false,
+    usersError: null,
+    notices: [],
+    adminNotices: [],
+    noticesLoading: false,
+    noticesError: null,
+    auditLogs: [],
+    auditActions: [],
+    auditActors: [],
+    auditLoading: false,
+    auditError: null,
 };
 
 const leaveSlice = createSlice({
@@ -397,9 +641,26 @@ const leaveSlice = createSlice({
             state.adminHolidays = [];
             state.adminSchedules = [];
             state.scheduleUsers = [];
+            state.scheduleTeams = [];
             state.configError = null;
             state.policy = null;
             state.policyError = null;
+            state.myYearSummary = null;
+            state.myYearError = null;
+            state.yearlyReport = null;
+            state.yearlyReportError = null;
+            state.resetResult = null;
+            state.resetError = null;
+            state.adminUsers = [];
+            state.teams = [];
+            state.usersError = null;
+            state.notices = [];
+            state.adminNotices = [];
+            state.noticesError = null;
+            state.auditLogs = [];
+            state.auditActions = [];
+            state.auditActors = [];
+            state.auditError = null;
         },
         clearLeaveError: (state) => {
             state.leaveError = null;
@@ -547,6 +808,7 @@ const leaveSlice = createSlice({
                 state.adminHolidays = action.payload.holidays;
                 state.adminSchedules = action.payload.schedules;
                 state.scheduleUsers = action.payload.scheduleUsers;
+                state.scheduleTeams = action.payload.scheduleTeams || [];
             })
             .addCase(fetchAdminCalendarConfig.rejected, (state, action) => {
                 state.configLoading = false;
@@ -610,6 +872,160 @@ const leaveSlice = createSlice({
             .addCase(updateEmployeeOtherEntitlement.rejected, (state, action) => {
                 state.policyError =
                     action.payload || "Failed to update employee Other Leave quota.";
+            })
+            .addCase(fetchMyYearSummary.pending, (state) => {
+                state.myYearLoading = true;
+                state.myYearError = null;
+            })
+            .addCase(fetchMyYearSummary.fulfilled, (state, action) => {
+                state.myYearLoading = false;
+                state.myYearSummary = action.payload;
+            })
+            .addCase(fetchMyYearSummary.rejected, (state, action) => {
+                state.myYearLoading = false;
+                state.myYearError = action.payload || "Failed to load historical year.";
+            })
+            .addCase(fetchYearlyReport.pending, (state) => {
+                state.yearlyReportLoading = true;
+                state.yearlyReportError = null;
+            })
+            .addCase(fetchYearlyReport.fulfilled, (state, action) => {
+                state.yearlyReportLoading = false;
+                state.yearlyReport = action.payload;
+            })
+            .addCase(fetchYearlyReport.rejected, (state, action) => {
+                state.yearlyReportLoading = false;
+                state.yearlyReportError = action.payload || "Failed to load yearly report.";
+            })
+            .addCase(triggerAnnualReset.pending, (state) => {
+                state.resetLoading = true;
+                state.resetError = null;
+            })
+            .addCase(triggerAnnualReset.fulfilled, (state, action) => {
+                state.resetLoading = false;
+                state.resetResult = action.payload;
+            })
+            .addCase(triggerAnnualReset.rejected, (state, action) => {
+                state.resetLoading = false;
+                state.resetError = action.payload || "Annual reset failed.";
+            })
+            .addCase(fetchAdminUsers.pending, (state) => {
+                state.usersLoading = true;
+                state.usersError = null;
+            })
+            .addCase(fetchAdminUsers.fulfilled, (state, action) => {
+                state.usersLoading = false;
+                state.adminUsers = action.payload.users || [];
+                state.teams = action.payload.teams || [];
+            })
+            .addCase(fetchAdminUsers.rejected, (state, action) => {
+                state.usersLoading = false;
+                state.usersError = action.payload || "Failed to load users.";
+            })
+            .addCase(createAdminUser.pending, (state) => {
+                state.usersLoading = true;
+                state.usersError = null;
+            })
+            .addCase(createAdminUser.fulfilled, (state, action) => {
+                state.usersLoading = false;
+                state.adminUsers.push(action.payload.user);
+                state.adminUsers.sort((a, b) => a.id.localeCompare(b.id));
+                state.teams = action.payload.teams || state.teams;
+            })
+            .addCase(createAdminUser.rejected, (state, action) => {
+                state.usersLoading = false;
+                state.usersError = action.payload || "Failed to create user.";
+            })
+            .addCase(updateAdminUser.pending, (state) => {
+                state.usersLoading = true;
+                state.usersError = null;
+            })
+            .addCase(updateAdminUser.fulfilled, (state, action) => {
+                state.usersLoading = false;
+                const updated = action.payload.user;
+                state.adminUsers = state.adminUsers.map((u) =>
+                    u.id === updated.id ? updated : u
+                );
+                state.teams = action.payload.teams || state.teams;
+                if (state.currentUser?.id === updated.id) {
+                    state.currentUser = { ...state.currentUser, ...updated };
+                }
+            })
+            .addCase(updateAdminUser.rejected, (state, action) => {
+                state.usersLoading = false;
+                state.usersError = action.payload || "Failed to update user.";
+            })
+            .addCase(createTeam.fulfilled, (state, action) => {
+                state.teams = action.payload.teams || state.teams;
+                state.usersError = null;
+            })
+            .addCase(createTeam.rejected, (state, action) => {
+                state.usersError = action.payload || "Failed to create team.";
+            })
+            .addCase(deleteTeam.fulfilled, (state, action) => {
+                state.teams = action.payload.teams || state.teams;
+                state.usersError = null;
+            })
+            .addCase(deleteTeam.rejected, (state, action) => {
+                state.usersError = action.payload || "Failed to delete team.";
+            })
+            .addCase(fetchNotices.fulfilled, (state, action) => {
+                state.notices = action.payload;
+            })
+            .addCase(fetchAdminNotices.pending, (state) => {
+                state.noticesLoading = true;
+                state.noticesError = null;
+            })
+            .addCase(fetchAdminNotices.fulfilled, (state, action) => {
+                state.noticesLoading = false;
+                state.adminNotices = action.payload;
+            })
+            .addCase(fetchAdminNotices.rejected, (state, action) => {
+                state.noticesLoading = false;
+                state.noticesError = action.payload || "Failed to load notices.";
+            })
+            .addCase(createNotice.fulfilled, (state, action) => {
+                state.adminNotices.unshift(action.payload);
+                if (action.payload.isActive) {
+                    state.notices.unshift(action.payload);
+                }
+                state.noticesError = null;
+            })
+            .addCase(createNotice.rejected, (state, action) => {
+                state.noticesError = action.payload || "Failed to create notice.";
+            })
+            .addCase(updateNoticeStatus.fulfilled, (state, action) => {
+                const updated = action.payload;
+                state.adminNotices = state.adminNotices.map((n) =>
+                    n.noticeId === updated.noticeId ? updated : n
+                );
+                state.notices = state.adminNotices.filter((n) => n.isActive);
+                state.noticesError = null;
+            })
+            .addCase(updateNoticeStatus.rejected, (state, action) => {
+                state.noticesError = action.payload || "Failed to update notice.";
+            })
+            .addCase(deleteNotice.fulfilled, (state, action) => {
+                state.adminNotices = state.adminNotices.filter(
+                    (n) => n.noticeId !== action.payload
+                );
+                state.notices = state.notices.filter(
+                    (n) => n.noticeId !== action.payload
+                );
+            })
+            .addCase(fetchAuditLogs.pending, (state) => {
+                state.auditLoading = true;
+                state.auditError = null;
+            })
+            .addCase(fetchAuditLogs.fulfilled, (state, action) => {
+                state.auditLoading = false;
+                state.auditLogs = action.payload.logs || [];
+                state.auditActions = action.payload.actions || [];
+                state.auditActors = action.payload.actors || [];
+            })
+            .addCase(fetchAuditLogs.rejected, (state, action) => {
+                state.auditLoading = false;
+                state.auditError = action.payload || "Failed to load audit logs.";
             });
     },
 });

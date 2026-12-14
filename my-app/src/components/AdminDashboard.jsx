@@ -3,13 +3,25 @@ import { useDispatch, useSelector } from "react-redux";
 import {
     clearMarkError,
     clearPreview,
+    createAdminUser,
+    createNotice,
+    createTeam,
+    deleteNotice,
+    deleteTeam,
+    fetchAdminNotices,
+    fetchAdminUsers,
     fetchApprovalsOverview,
+    fetchAuditLogs,
     fetchPolicy,
+    fetchYearlyReport,
     logout,
     markEmployeeLeave,
     previewLeaveDays,
     reviewLeave,
+    triggerAnnualReset,
+    updateAdminUser,
     updateEmployeeOtherEntitlement,
+    updateNoticeStatus,
     updatePolicy,
 } from "../store/leaveSlice";
 
@@ -35,7 +47,26 @@ function AdminDashboard() {
         policy,
         policyLoading,
         policyError,
+        yearlyReport,
+        yearlyReportLoading,
+        yearlyReportError,
+        resetLoading,
+        resetResult,
+        resetError,
+        adminUsers,
+        teams,
+        usersLoading,
+        usersError,
+        adminNotices,
+        noticesLoading,
+        noticesError,
+        auditLogs,
+        auditActions,
+        auditActors,
+        auditLoading,
+        auditError,
     } = useSelector((state) => state.leaves);
+    const [adminTab, setAdminTab] = useState("approvals");
     const [selectedEmployee, setSelectedEmployee] = useState("ALL");
     const [selectedType, setSelectedType] = useState("ALL");
     const [selectedStatus, setSelectedStatus] = useState("ALL");
@@ -62,6 +93,32 @@ function AdminDashboard() {
     const [categories, setCategories] = useState([]);
     const [newCategoryName, setNewCategoryName] = useState("");
     const [policySavedMsg, setPolicySavedMsg] = useState("");
+    const [reportYear, setReportYear] = useState(null);
+
+    // Admin Users & Teams CRUD state
+    const [newEmpId, setNewEmpId] = useState("");
+    const [newUserName, setNewUserName] = useState("");
+    const [newUserEmail, setNewUserEmail] = useState("");
+    const [newUserPassword, setNewUserPassword] = useState("");
+    const [newUserRole, setNewUserRole] = useState("employee");
+    const [newUserTeam, setNewUserTeam] = useState("");
+    const [newTeamName, setNewTeamName] = useState("");
+    const [userMsg, setUserMsg] = useState("");
+    const [editingUserId, setEditingUserId] = useState(null);
+    const [editUserDraft, setEditUserDraft] = useState({
+        name: "",
+        email: "",
+        role: "employee",
+        team: "",
+        password: "",
+    });
+
+    // Admin Notices & Audit Log state
+    const [noticeTitle, setNoticeTitle] = useState("");
+    const [noticeMessage, setNoticeMessage] = useState("");
+    const [noticeMsg, setNoticeMsg] = useState("");
+    const [auditActionFilter, setAuditActionFilter] = useState("ALL");
+    const [auditActorFilter, setAuditActorFilter] = useState("ALL");
 
     useEffect(() => {
         if (isMarkOpen && markEmpId && markDate && markEndDate) {
@@ -82,8 +139,14 @@ function AdminDashboard() {
         if (currentUser?.id) {
             dispatch(fetchApprovalsOverview());
             dispatch(fetchPolicy());
+            if (currentUser.role === "admin") {
+                dispatch(fetchYearlyReport());
+                dispatch(fetchAdminUsers());
+                dispatch(fetchAdminNotices());
+                dispatch(fetchAuditLogs());
+            }
         }
-    }, [dispatch, currentUser?.id]);
+    }, [dispatch, currentUser?.id, currentUser?.role]);
 
     useEffect(() => {
         if (policy) {
@@ -220,6 +283,135 @@ function AdminDashboard() {
         }
     };
 
+    const handleSelectReportYear = (yearVal) => {
+        const parsed = Number(yearVal);
+        setReportYear(parsed);
+        dispatch(fetchYearlyReport(parsed));
+    };
+
+    const handleRunAnnualReset = async () => {
+        try {
+            await dispatch(triggerAnnualReset(currentUser.year)).unwrap();
+            dispatch(fetchApprovalsOverview());
+            dispatch(fetchYearlyReport(reportYear || currentUser.year));
+        } catch {
+            // resetError shown in UI
+        }
+    };
+
+    const handleCreateUser = async (e) => {
+        e.preventDefault();
+        setUserMsg("");
+        try {
+            await dispatch(
+                createAdminUser({
+                    empId: newEmpId,
+                    name: newUserName,
+                    email: newUserEmail,
+                    password: newUserPassword,
+                    role: newUserRole,
+                    team: newUserTeam,
+                })
+            ).unwrap();
+            setNewEmpId("");
+            setNewUserName("");
+            setNewUserEmail("");
+            setNewUserPassword("");
+            setNewUserRole("employee");
+            setNewUserTeam("");
+            setUserMsg("Employee account created.");
+            dispatch(fetchApprovalsOverview());
+        } catch {
+            // usersError shown in UI
+        }
+    };
+
+    const handleStartEditUser = (u) => {
+        setUserMsg("");
+        setEditingUserId(u.id);
+        setEditUserDraft({
+            name: u.name,
+            email: u.email,
+            role: u.role,
+            team: u.team || "",
+            password: "",
+        });
+    };
+
+    const handleSaveEditUser = async (empId) => {
+        setUserMsg("");
+        try {
+            const updates = {
+                name: editUserDraft.name,
+                email: editUserDraft.email,
+                role: editUserDraft.role,
+                team: editUserDraft.team,
+            };
+            if (editUserDraft.password.trim()) {
+                updates.password = editUserDraft.password.trim();
+            }
+            await dispatch(updateAdminUser({ empId, updates })).unwrap();
+            setEditingUserId(null);
+            setUserMsg(`Updated ${empId}.`);
+            dispatch(fetchApprovalsOverview());
+        } catch {
+            // usersError shown in UI
+        }
+    };
+
+    const handleToggleUserActive = async (u) => {
+        setUserMsg("");
+        try {
+            await dispatch(
+                updateAdminUser({ empId: u.id, updates: { isActive: !u.isActive } })
+            ).unwrap();
+            setUserMsg(`${u.id} marked ${!u.isActive ? "active" : "inactive"}.`);
+            dispatch(fetchApprovalsOverview());
+        } catch {
+            // usersError shown in UI
+        }
+    };
+
+    const handleCreateTeam = async (e) => {
+        e.preventDefault();
+        if (!newTeamName.trim()) return;
+        setUserMsg("");
+        try {
+            await dispatch(createTeam(newTeamName.trim())).unwrap();
+            setNewTeamName("");
+            setUserMsg("Team created.");
+        } catch {
+            // usersError shown in UI
+        }
+    };
+
+    const handleDeleteTeam = async (teamName) => {
+        setUserMsg("");
+        try {
+            await dispatch(deleteTeam(teamName)).unwrap();
+            setUserMsg(`Removed team "${teamName}".`);
+        } catch {
+            // usersError shown in UI
+        }
+    };
+
+    const handleCreateNotice = async (e) => {
+        e.preventDefault();
+        setNoticeMsg("");
+        try {
+            await dispatch(
+                createNotice({ title: noticeTitle, message: noticeMessage, isActive: true })
+            ).unwrap();
+            setNoticeTitle("");
+            setNoticeMessage("");
+            setNoticeMsg("Notice published.");
+        } catch {
+            // noticesError shown in UI
+        }
+    };
+
+    const effectiveAdminTab = isAdmin ? adminTab : "approvals";
+
     return (
         <div className="dashboard-page">
             <header className="dashboard-header">
@@ -240,6 +432,17 @@ function AdminDashboard() {
                         onClick={() => {
                             dispatch(fetchApprovalsOverview());
                             dispatch(fetchPolicy());
+                            if (isAdmin) {
+                                dispatch(fetchYearlyReport(reportYear || currentUser.year));
+                                dispatch(fetchAdminUsers());
+                                dispatch(fetchAdminNotices());
+                                dispatch(
+                                    fetchAuditLogs({
+                                        action: auditActionFilter,
+                                        actorId: auditActorFilter,
+                                    })
+                                );
+                            }
                         }}
                     >
                         {approvalsLoading ? "Refreshing..." : "Refresh"}
@@ -254,8 +457,59 @@ function AdminDashboard() {
                 </div>
             </header>
 
+            {isAdmin && (
+                <div className="admin-subtabs">
+                    <button
+                        type="button"
+                        className={
+                            effectiveAdminTab === "approvals" ? "subtab-btn active" : "subtab-btn"
+                        }
+                        onClick={() => setAdminTab("approvals")}
+                    >
+                        Approvals &amp; Balances ({pendingLeaves.length})
+                    </button>
+                    <button
+                        type="button"
+                        className={
+                            effectiveAdminTab === "users" ? "subtab-btn active" : "subtab-btn"
+                        }
+                        onClick={() => setAdminTab("users")}
+                    >
+                        Employees &amp; Teams ({adminUsers.length})
+                    </button>
+                    <button
+                        type="button"
+                        className={
+                            effectiveAdminTab === "policies" ? "subtab-btn active" : "subtab-btn"
+                        }
+                        onClick={() => setAdminTab("policies")}
+                    >
+                        Policies &amp; Annual Reset
+                    </button>
+                    <button
+                        type="button"
+                        className={
+                            effectiveAdminTab === "notices" ? "subtab-btn active" : "subtab-btn"
+                        }
+                        onClick={() => {
+                            setAdminTab("notices");
+                            dispatch(
+                                fetchAuditLogs({
+                                    action: auditActionFilter,
+                                    actorId: auditActorFilter,
+                                })
+                            );
+                        }}
+                    >
+                        Notices &amp; Audit Log
+                    </button>
+                </div>
+            )}
+
             {approvalsError && <p className="error-message">{approvalsError}</p>}
 
+            {effectiveAdminTab === "approvals" && (
+            <>
             <section className="admin-section">
                 <div className="section-header-row">
                     <h2>Pending Approvals ({pendingLeaves.length})</h2>
@@ -606,8 +860,11 @@ function AdminDashboard() {
                     </table>
                 </div>
             </section>
+            </>
+            )}
 
-            {isAdmin && (
+            {isAdmin && effectiveAdminTab === "policies" && (
+                <>
                 <section className="admin-section">
                     <h2>Leave Policy &amp; Other Leave Categories</h2>
                     {policySavedMsg && <p className="success-message">{policySavedMsg}</p>}
@@ -722,8 +979,241 @@ function AdminDashboard() {
                         </div>
                     </form>
                 </section>
+
+                <section className="admin-section">
+                    <div className="section-header-row">
+                        <div>
+                            <h2>Annual Leave Reset &amp; Historical Reports</h2>
+                            <p className="card-meta">
+                                Calendar year resets automatically on Jan 1 (unused leaves expire;
+                                historical records are permanently retained).
+                            </p>
+                        </div>
+                        <div className="header-actions">
+                            <select
+                                className="year-select"
+                                value={reportYear || yearlyReport?.year || currentUser.year}
+                                onChange={(e) => handleSelectReportYear(e.target.value)}
+                            >
+                                {(yearlyReport?.availableYears || [currentUser.year]).map((yr) => (
+                                    <option key={yr} value={yr}>
+                                        Leave Year {yr}
+                                    </option>
+                                ))}
+                            </select>
+                            <button
+                                type="button"
+                                className="btn-secondary"
+                                disabled={resetLoading}
+                                onClick={handleRunAnnualReset}
+                            >
+                                {resetLoading
+                                    ? "Running Reset..."
+                                    : `Run / Verify ${currentUser.year} Reset`}
+                            </button>
+                        </div>
+                    </div>
+
+                    {resetError && <p className="error-message">{resetError}</p>}
+                    {yearlyReportError && <p className="error-message">{yearlyReportError}</p>}
+
+                    {resetResult && (
+                        <div className="success-message">
+                            Annual reset verified for <strong>{resetResult.targetYear}</strong>: closed{" "}
+                            <strong>{resetResult.closedBalancesCount}</strong> prior balance(s),
+                            auto-cancelled <strong>{resetResult.cancelledPendingCount}</strong> stale
+                            pending request(s), created{" "}
+                            <strong>{resetResult.createdAllocationsCount}</strong> new allocation(s),{" "}
+                            <strong>{resetResult.existingAllocationsCount}</strong> already existed
+                            (idempotent).
+                        </div>
+                    )}
+
+                    {yearlyReportLoading && !yearlyReport ? (
+                        <p className="empty-history">Loading historical year report...</p>
+                    ) : (
+                        yearlyReport && (
+                            <>
+                                <div className="year-status-bar">
+                                    <span
+                                        className={`status-badge ${
+                                            yearlyReport.isClosed
+                                                ? "status-cancelled"
+                                                : "status-approved"
+                                        }`}
+                                    >
+                                        {yearlyReport.year} —{" "}
+                                        {yearlyReport.isClosed ? "Closed Year" : "Active Year"}
+                                    </span>
+                                    {yearlyReport.resetInfo && (
+                                        <span className="card-meta">
+                                            Reset executed {yearlyReport.resetInfo.executionCount} time(s) •
+                                            Last checked:{" "}
+                                            {yearlyReport.resetInfo.lastExecutedAt?.slice(0, 10)}
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div className="summary-grid">
+                                    <div className="summary-card card-casual">
+                                        <span className="card-label">
+                                            Casual ({yearlyReport.year})
+                                        </span>
+                                        <strong className="card-value">
+                                            {yearlyReport.totals.casualApproved} /{" "}
+                                            {yearlyReport.totals.casualEntitlement}
+                                        </strong>
+                                        <span className="card-meta">
+                                            {yearlyReport.totals.casualExpired} expired
+                                        </span>
+                                    </div>
+                                    <div className="summary-card card-sick">
+                                        <span className="card-label">
+                                            Sick ({yearlyReport.year})
+                                        </span>
+                                        <strong className="card-value">
+                                            {yearlyReport.totals.sickApproved} /{" "}
+                                            {yearlyReport.totals.sickEntitlement}
+                                        </strong>
+                                        <span className="card-meta">
+                                            {yearlyReport.totals.sickExpired} expired
+                                        </span>
+                                    </div>
+                                    <div className="summary-card card-other">
+                                        <span className="card-label">
+                                            Other ({yearlyReport.year})
+                                        </span>
+                                        <strong className="card-value">
+                                            {yearlyReport.totals.otherApproved} /{" "}
+                                            {yearlyReport.totals.otherEntitlement}
+                                        </strong>
+                                        <span className="card-meta">
+                                            {yearlyReport.totals.otherExpired} expired
+                                        </span>
+                                    </div>
+                                    <div className="summary-card">
+                                        <span className="card-label">
+                                            Cancellations ({yearlyReport.year})
+                                        </span>
+                                        <strong className="card-value">
+                                            {yearlyReport.totals.cancelledCount}
+                                        </strong>
+                                        <span className="card-meta">
+                                            {yearlyReport.totals.cancelledDays} cancelled day(s)
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div className="table-wrapper">
+                                    <table className="data-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Employee</th>
+                                                <th>Casual (Ent / Taken / Exp)</th>
+                                                <th>Sick (Ent / Taken / Exp)</th>
+                                                <th>Other (Ent / Taken / Exp)</th>
+                                                <th>Cancelled</th>
+                                                <th>Year Status</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {yearlyReport.employees.map((row) => (
+                                                <tr key={`${yearlyReport.year}-${row.id}`}>
+                                                    <td>
+                                                        <strong>{row.name}</strong> ({row.id})
+                                                    </td>
+                                                    <td>
+                                                        {row.casualEntitlement} / {row.casualApproved} /{" "}
+                                                        <strong>{row.casualExpired}</strong>
+                                                    </td>
+                                                    <td>
+                                                        {row.sickEntitlement} / {row.sickApproved} /{" "}
+                                                        <strong>{row.sickExpired}</strong>
+                                                    </td>
+                                                    <td>
+                                                        {row.otherEntitlement} / {row.otherApproved} /{" "}
+                                                        <strong>{row.otherExpired}</strong>
+                                                    </td>
+                                                    <td>
+                                                        {row.cancelledCount} ({row.cancelledDays}d)
+                                                    </td>
+                                                    <td>
+                                                        <span
+                                                            className={`status-badge ${
+                                                                row.isClosed
+                                                                    ? "status-cancelled"
+                                                                    : "status-approved"
+                                                            }`}
+                                                        >
+                                                            {row.isClosed ? "Closed" : "Open"}
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                {yearlyReport.year !== currentUser.year && (
+                                    <div className="historical-leaves-block">
+                                        <h3>
+                                            Historical Leave Records — {yearlyReport.year} (
+                                            {yearlyReport.leaves.length})
+                                        </h3>
+                                        {yearlyReport.leaves.length === 0 ? (
+                                            <p className="empty-history">
+                                                No leave records recorded in {yearlyReport.year}.
+                                            </p>
+                                        ) : (
+                                            <ul className="history-list">
+                                                {yearlyReport.leaves.map((item) => (
+                                                    <li key={item.id} className="history-item">
+                                                        <div>
+                                                            <div className="history-title-row">
+                                                                <strong>{item.employeeName}</strong> (
+                                                                {item.employeeId}) •{" "}
+                                                                <span
+                                                                    className={getLeaveBadgeClass(
+                                                                        item.leaveType
+                                                                    )}
+                                                                >
+                                                                    {item.leaveType}
+                                                                </span>
+                                                                {item.otherCategory && (
+                                                                    <span className="category-chip">
+                                                                        {item.otherCategory}
+                                                                    </span>
+                                                                )}
+                                                                <span>• {item.days} day(s)</span>
+                                                                <span
+                                                                    className={`status-badge status-${item.status.toLowerCase()}`}
+                                                                >
+                                                                    {item.status}
+                                                                </span>
+                                                            </div>
+                                                            <p className="history-reason">
+                                                                {item.reason}
+                                                            </p>
+                                                        </div>
+                                                        <span className="history-date">
+                                                            {item.startDate === item.endDate
+                                                                ? item.startDate
+                                                                : `${item.startDate} → ${item.endDate}`}
+                                                        </span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        )}
+                                    </div>
+                                )}
+                            </>
+                        )
+                    )}
+                </section>
+            </>
             )}
 
+            {effectiveAdminTab === "approvals" && (
             <section className="history-section">
                 <div className="section-header-row">
                     <h2>Team Leave History ({filteredLeaves.length})</h2>
@@ -804,6 +1294,477 @@ function AdminDashboard() {
                     </ul>
                 )}
             </section>
+            )}
+
+            {isAdmin && effectiveAdminTab === "users" && (
+                <>
+                    <section className="admin-section">
+                        <h2>Teams Structure</h2>
+                        {usersError && <p className="error-message">{usersError}</p>}
+                        {userMsg && <p className="success-message">{userMsg}</p>}
+                        <form className="holiday-form" onSubmit={handleCreateTeam}>
+                            <input
+                                type="text"
+                                placeholder="New team name (e.g., Finance)"
+                                value={newTeamName}
+                                onChange={(e) => setNewTeamName(e.target.value)}
+                                required
+                            />
+                            <button type="submit" className="btn-primary" disabled={usersLoading}>
+                                Add Team
+                            </button>
+                        </form>
+                        {teams.length > 0 && (
+                            <div className="team-chip-list">
+                                {teams.map((teamName) => (
+                                    <span key={teamName} className="team-chip">
+                                        {teamName}
+                                        <button
+                                            type="button"
+                                            className="chip-delete-btn"
+                                            title={`Delete ${teamName}`}
+                                            onClick={() => handleDeleteTeam(teamName)}
+                                        >
+                                            ×
+                                        </button>
+                                    </span>
+                                ))}
+                            </div>
+                        )}
+                    </section>
+
+                    <section className="admin-section">
+                        <h2>Create Employee / Manager Account</h2>
+                        <form className="policy-form" onSubmit={handleCreateUser}>
+                            <div className="form-row">
+                                <div className="form-group">
+                                    <label htmlFor="newEmpId">Employee ID</label>
+                                    <input
+                                        id="newEmpId"
+                                        type="text"
+                                        placeholder="e.g., EMP004"
+                                        value={newEmpId}
+                                        onChange={(e) => setNewEmpId(e.target.value)}
+                                        required
+                                    />
+                                </div>
+                                <div className="form-group">
+                                    <label htmlFor="newUserName">Full Name</label>
+                                    <input
+                                        id="newUserName"
+                                        type="text"
+                                        placeholder="Alex Morgan"
+                                        value={newUserName}
+                                        onChange={(e) => setNewUserName(e.target.value)}
+                                        required
+                                    />
+                                </div>
+                                <div className="form-group">
+                                    <label htmlFor="newUserEmail">Email</label>
+                                    <input
+                                        id="newUserEmail"
+                                        type="email"
+                                        placeholder="alex.morgan@company.com"
+                                        value={newUserEmail}
+                                        onChange={(e) => setNewUserEmail(e.target.value)}
+                                        required
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="form-row">
+                                <div className="form-group">
+                                    <label htmlFor="newUserPassword">Initial Password</label>
+                                    <input
+                                        id="newUserPassword"
+                                        type="password"
+                                        placeholder="Min 6 characters"
+                                        value={newUserPassword}
+                                        onChange={(e) => setNewUserPassword(e.target.value)}
+                                        required
+                                    />
+                                </div>
+                                <div className="form-group">
+                                    <label htmlFor="newUserRole">Role</label>
+                                    <select
+                                        id="newUserRole"
+                                        value={newUserRole}
+                                        onChange={(e) => setNewUserRole(e.target.value)}
+                                    >
+                                        <option value="employee">Employee</option>
+                                        <option value="manager">Manager</option>
+                                        <option value="admin">Admin</option>
+                                    </select>
+                                </div>
+                                <div className="form-group">
+                                    <label htmlFor="newUserTeam">Team</label>
+                                    <input
+                                        id="newUserTeam"
+                                        list="team-options"
+                                        placeholder="Select or type team"
+                                        value={newUserTeam}
+                                        onChange={(e) => setNewUserTeam(e.target.value)}
+                                    />
+                                    <datalist id="team-options">
+                                        {teams.map((t) => (
+                                            <option key={t} value={t} />
+                                        ))}
+                                    </datalist>
+                                </div>
+                            </div>
+
+                            <div className="form-actions">
+                                <button type="submit" className="btn-primary" disabled={usersLoading}>
+                                    {usersLoading ? "Saving..." : "Create User"}
+                                </button>
+                            </div>
+                        </form>
+                    </section>
+
+                    <section className="admin-section">
+                        <h2>All Accounts ({adminUsers.length})</h2>
+                        <div className="table-wrapper">
+                            <table className="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Name</th>
+                                        <th>Email</th>
+                                        <th>Role</th>
+                                        <th>Team</th>
+                                        <th>Status</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {adminUsers.map((u) => {
+                                        const isEditing = editingUserId === u.id;
+                                        return (
+                                            <tr key={u.id}>
+                                                <td>
+                                                    <strong>{u.id}</strong>
+                                                </td>
+                                                <td>
+                                                    {isEditing ? (
+                                                        <input
+                                                            className="table-input"
+                                                            value={editUserDraft.name}
+                                                            onChange={(e) =>
+                                                                setEditUserDraft((prev) => ({
+                                                                    ...prev,
+                                                                    name: e.target.value,
+                                                                }))
+                                                            }
+                                                        />
+                                                    ) : (
+                                                        u.name
+                                                    )}
+                                                </td>
+                                                <td>
+                                                    {isEditing ? (
+                                                        <input
+                                                            className="table-input"
+                                                            type="email"
+                                                            value={editUserDraft.email}
+                                                            onChange={(e) =>
+                                                                setEditUserDraft((prev) => ({
+                                                                    ...prev,
+                                                                    email: e.target.value,
+                                                                }))
+                                                            }
+                                                        />
+                                                    ) : (
+                                                        u.email
+                                                    )}
+                                                </td>
+                                                <td>
+                                                    {isEditing ? (
+                                                        <select
+                                                            className="table-input"
+                                                            value={editUserDraft.role}
+                                                            onChange={(e) =>
+                                                                setEditUserDraft((prev) => ({
+                                                                    ...prev,
+                                                                    role: e.target.value,
+                                                                }))
+                                                            }
+                                                        >
+                                                            <option value="employee">employee</option>
+                                                            <option value="manager">manager</option>
+                                                            <option value="admin">admin</option>
+                                                        </select>
+                                                    ) : (
+                                                        <span className="role-badge">{u.role}</span>
+                                                    )}
+                                                </td>
+                                                <td>
+                                                    {isEditing ? (
+                                                        <input
+                                                            className="table-input"
+                                                            list="team-options"
+                                                            value={editUserDraft.team}
+                                                            onChange={(e) =>
+                                                                setEditUserDraft((prev) => ({
+                                                                    ...prev,
+                                                                    team: e.target.value,
+                                                                }))
+                                                            }
+                                                        />
+                                                    ) : (
+                                                        u.team || "—"
+                                                    )}
+                                                </td>
+                                                <td>
+                                                    <span
+                                                        className={`status-badge ${
+                                                            u.isActive
+                                                                ? "status-approved"
+                                                                : "status-cancelled"
+                                                        }`}
+                                                    >
+                                                        {u.isActive ? "Active" : "Inactive"}
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    {isEditing ? (
+                                                        <div className="review-actions">
+                                                            <input
+                                                                className="table-input"
+                                                                type="password"
+                                                                placeholder="New pwd (opt)"
+                                                                value={editUserDraft.password}
+                                                                onChange={(e) =>
+                                                                    setEditUserDraft((prev) => ({
+                                                                        ...prev,
+                                                                        password: e.target.value,
+                                                                    }))
+                                                                }
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                className="btn-save-sm"
+                                                                onClick={() => handleSaveEditUser(u.id)}
+                                                            >
+                                                                Save
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="btn-cancel-sm"
+                                                                onClick={() => setEditingUserId(null)}
+                                                            >
+                                                                Cancel
+                                                            </button>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="review-actions">
+                                                            <button
+                                                                type="button"
+                                                                className="btn-secondary btn-xs"
+                                                                onClick={() => handleStartEditUser(u)}
+                                                            >
+                                                                Edit
+                                                            </button>
+                                                            {u.id !== currentUser.id && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn-cancel-sm"
+                                                                    onClick={() =>
+                                                                        handleToggleUserActive(u)
+                                                                    }
+                                                                >
+                                                                    {u.isActive
+                                                                        ? "Deactivate"
+                                                                        : "Activate"}
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+                </>
+            )}
+
+            {isAdmin && effectiveAdminTab === "notices" && (
+                <>
+                    <section className="admin-section">
+                        <h2>Organization Notices ({adminNotices.length})</h2>
+                        {noticesError && <p className="error-message">{noticesError}</p>}
+                        {noticeMsg && <p className="success-message">{noticeMsg}</p>}
+                        <form className="policy-form" onSubmit={handleCreateNotice}>
+                            <div className="form-group">
+                                <label htmlFor="noticeTitle">Notice Title</label>
+                                <input
+                                    id="noticeTitle"
+                                    type="text"
+                                    placeholder="e.g., Year-End Freeze Window"
+                                    value={noticeTitle}
+                                    onChange={(e) => setNoticeTitle(e.target.value)}
+                                    required
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="noticeMessage">Message</label>
+                                <textarea
+                                    id="noticeMessage"
+                                    rows="2"
+                                    placeholder="Share announcement details with all employees..."
+                                    value={noticeMessage}
+                                    onChange={(e) => setNoticeMessage(e.target.value)}
+                                    required
+                                />
+                            </div>
+                            <div className="form-actions">
+                                <button
+                                    type="submit"
+                                    className="btn-primary"
+                                    disabled={noticesLoading}
+                                >
+                                    Publish Notice
+                                </button>
+                            </div>
+                        </form>
+
+                        {adminNotices.length === 0 ? (
+                            <p className="empty-history">No notices created yet.</p>
+                        ) : (
+                            <ul className="compact-list">
+                                {adminNotices.map((n) => (
+                                    <li key={n.noticeId} className="compact-item">
+                                        <div>
+                                            <strong>{n.title}</strong>{" "}
+                                            <span
+                                                className={`status-badge ${
+                                                    n.isActive
+                                                        ? "status-approved"
+                                                        : "status-cancelled"
+                                                }`}
+                                            >
+                                                {n.isActive ? "Visible" : "Hidden"}
+                                            </span>
+                                            <p className="history-reason">{n.message}</p>
+                                        </div>
+                                        <div className="review-actions">
+                                            <button
+                                                type="button"
+                                                className="btn-secondary btn-xs"
+                                                onClick={() =>
+                                                    dispatch(
+                                                        updateNoticeStatus({
+                                                            noticeId: n.noticeId,
+                                                            isActive: !n.isActive,
+                                                        })
+                                                    )
+                                                }
+                                            >
+                                                {n.isActive ? "Hide" : "Show"}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="btn-cancel-sm"
+                                                onClick={() => dispatch(deleteNotice(n.noticeId))}
+                                            >
+                                                Delete
+                                            </button>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </section>
+
+                    <section className="admin-section">
+                        <div className="section-header-row">
+                            <h2>Audit Log Viewer ({auditLogs.length})</h2>
+                            <div className="filter-bar">
+                                <select
+                                    value={auditActionFilter}
+                                    onChange={(e) => {
+                                        const next = e.target.value;
+                                        setAuditActionFilter(next);
+                                        dispatch(
+                                            fetchAuditLogs({
+                                                action: next,
+                                                actorId: auditActorFilter,
+                                            })
+                                        );
+                                    }}
+                                >
+                                    <option value="ALL">All Actions</option>
+                                    {auditActions.map((act) => (
+                                        <option key={act} value={act}>
+                                            {act}
+                                        </option>
+                                    ))}
+                                </select>
+                                <select
+                                    value={auditActorFilter}
+                                    onChange={(e) => {
+                                        const next = e.target.value;
+                                        setAuditActorFilter(next);
+                                        dispatch(
+                                            fetchAuditLogs({
+                                                action: auditActionFilter,
+                                                actorId: next,
+                                            })
+                                        );
+                                    }}
+                                >
+                                    <option value="ALL">All Actors</option>
+                                    {auditActors.map((actor) => (
+                                        <option key={actor} value={actor}>
+                                            {actor}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        </div>
+
+                        {auditError && <p className="error-message">{auditError}</p>}
+                        {auditLoading && auditLogs.length === 0 ? (
+                            <p className="empty-history">Loading audit logs...</p>
+                        ) : auditLogs.length === 0 ? (
+                            <p className="empty-history">No audit entries match the filters.</p>
+                        ) : (
+                            <div className="table-wrapper">
+                                <table className="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Timestamp</th>
+                                            <th>Actor</th>
+                                            <th>Action</th>
+                                            <th>Target</th>
+                                            <th>Details</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {auditLogs.map((log, idx) => (
+                                            <tr key={`${log.createdAt}-${log.targetId}-${idx}`}>
+                                                <td className="history-date">
+                                                    {log.createdAt?.slice(0, 19).replace("T", " ")}
+                                                </td>
+                                                <td>
+                                                    <strong>{log.actorId}</strong>
+                                                </td>
+                                                <td>
+                                                    <span className="role-badge">{log.action}</span>
+                                                </td>
+                                                <td>{log.targetId}</td>
+                                                <td className="audit-details">{log.details}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </section>
+                </>
+            )}
         </div>
     );
 }

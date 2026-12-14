@@ -59,6 +59,7 @@ function CalendarView() {
     adminHolidays,
     adminSchedules,
     scheduleUsers,
+    scheduleTeams,
     configLoading,
     configError,
   } = useSelector((state) => state.leaves);
@@ -90,7 +91,10 @@ function CalendarView() {
   }, [dispatch, isAdmin]);
 
   const uniqueTeams = Array.from(
-    new Set(scheduleUsers.map((u) => u.team).filter(Boolean))
+    new Set([
+      ...(scheduleTeams || []),
+      ...scheduleUsers.map((u) => u.team).filter(Boolean),
+    ])
   ).sort();
 
   const [scheduleSourceNote, setScheduleSourceNote] = useState("");

@@ -5,6 +5,8 @@ import {
     cancelLeave,
     clearLeaveError,
     clearPreview,
+    fetchMyYearSummary,
+    fetchNotices,
     fetchPolicy,
     logout,
     previewLeaveDays,
@@ -25,8 +27,12 @@ function Dashboard() {
         previewResult,
         previewError,
         policy,
+        myYearSummary,
+        myYearLoading,
+        notices,
     } = useSelector((state) => state.leaves);
 
+    const [selectedYear, setSelectedYear] = useState(null);
     const [isFormOpen, setIsFormOpen] = useState(false);
     const [leaveType, setLeaveType] = useState("Casual Leave");
     const [otherCategory, setOtherCategory] = useState("");
@@ -42,6 +48,12 @@ function Dashboard() {
     }, [dispatch, employee?.id, policy]);
 
     useEffect(() => {
+        if (employee?.id) {
+            dispatch(fetchNotices());
+        }
+    }, [dispatch, employee?.id]);
+
+    useEffect(() => {
         if (isFormOpen && startDate && endDate) {
             dispatch(previewLeaveDays({ startDate, endDate, includeWeekends }));
         } else {
@@ -51,20 +63,27 @@ function Dashboard() {
 
     if (!employee) return null;
 
+    const viewingYear = selectedYear || employee.year;
+    const displayEmployee =
+        viewingYear !== employee.year && myYearSummary?.year === viewingYear
+            ? myYearSummary
+            : employee;
+    const isViewingClosedYear = Boolean(displayEmployee.isClosed);
+
     const activeCategories = (policy?.otherCategories || []).filter(
         (cat) => cat.isActive !== false
     );
 
-    const sickRemaining = employee.sickAvailable ?? 0;
-    const casualRemaining = employee.casualAvailable ?? 0;
-    const otherEntitlement = employee.otherEntitlement ?? 0;
-    const otherApproved = employee.otherApproved ?? 0;
-    const otherPending = employee.otherPending ?? 0;
-    const otherRemaining = employee.otherAvailable ?? 0;
+    const sickRemaining = displayEmployee.sickAvailable ?? 0;
+    const casualRemaining = displayEmployee.casualAvailable ?? 0;
+    const otherEntitlement = displayEmployee.otherEntitlement ?? 0;
+    const otherApproved = displayEmployee.otherApproved ?? 0;
+    const otherPending = displayEmployee.otherPending ?? 0;
+    const otherRemaining = displayEmployee.otherAvailable ?? 0;
 
-    const totalFixed = employee.sickEntitlement + employee.casualEntitlement;
+    const totalFixed = displayEmployee.sickEntitlement + displayEmployee.casualEntitlement;
     const totalRemaining = sickRemaining + casualRemaining + otherRemaining;
-    const noLeavesLeft = totalRemaining <= 0;
+    const noLeavesLeft = totalRemaining <= 0 || isViewingClosedYear;
 
     const handleOpenForm = () => {
         if (noLeavesLeft) return;
@@ -111,8 +130,17 @@ function Dashboard() {
         }
     };
 
-    const history = employee.leaveHistory || [];
-    const otherHistory = employee.otherLeaveHistory || [];
+    const history = displayEmployee.leaveHistory || [];
+    const otherHistory = displayEmployee.otherLeaveHistory || [];
+
+    const handleYearChange = (nextYear) => {
+        const yr = Number(nextYear);
+        setSelectedYear(yr);
+        setIsFormOpen(false);
+        if (yr !== employee.year) {
+            dispatch(fetchMyYearSummary(yr));
+        }
+    };
 
     const renderHistoryList = (items, emptyText) => {
         if (items.length === 0) {
@@ -175,44 +203,83 @@ function Dashboard() {
                         <span className="role-badge">{employee.role}</span>
                     </div>
                     <p className="subtitle">
-                        {employee.id} • {employee.email} • Leave Year {employee.year}
+                        {employee.id} • {employee.email} • Leave Year {displayEmployee.year}
                     </p>
                 </div>
-                <button
-                    type="button"
-                    className="btn-logout"
-                    onClick={() => dispatch(logout())}
-                >
-                    Logout
-                </button>
+                <div className="header-actions">
+                    {(employee.availableYears || []).length > 1 && (
+                        <select
+                            className="year-select"
+                            value={viewingYear}
+                            onChange={(e) => handleYearChange(e.target.value)}
+                            disabled={myYearLoading}
+                        >
+                            {employee.availableYears.map((yr) => (
+                                <option key={yr} value={yr}>
+                                    Leave Year {yr}
+                                </option>
+                            ))}
+                        </select>
+                    )}
+                    <button
+                        type="button"
+                        className="btn-logout"
+                        onClick={() => dispatch(logout())}
+                    >
+                        Logout
+                    </button>
+                </div>
             </header>
+
+            {notices.length > 0 && (
+                <section className="notices-banner">
+                    <h2>Organization Notices</h2>
+                    <ul className="notices-list">
+                        {notices.map((notice) => (
+                            <li key={notice.noticeId} className="notice-card">
+                                <div className="notice-header">
+                                    <strong>{notice.title}</strong>
+                                    <span className="card-meta">
+                                        {notice.createdAt?.slice(0, 10)}
+                                    </span>
+                                </div>
+                                <p className="notice-message">{notice.message}</p>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
 
             <section className="summary-grid summary-grid-5">
                 <div className="summary-card">
-                    <span className="card-label">Annual Core ({employee.year})</span>
+                    <span className="card-label">Annual Core ({displayEmployee.year})</span>
                     <strong className="card-value">{totalFixed}</strong>
                     <span className="card-meta">
-                        {employee.casualEntitlement} Casual + {employee.sickEntitlement} Sick
+                        {displayEmployee.casualEntitlement} Casual + {displayEmployee.sickEntitlement} Sick
                     </span>
                 </div>
 
                 <div className="summary-card card-casual">
                     <span className="card-label">Casual Leave</span>
                     <strong className="card-value">
-                        {employee.casualApproved} / {employee.casualEntitlement}
+                        {displayEmployee.casualApproved} / {displayEmployee.casualEntitlement}
                     </strong>
                     <span className="card-meta">
-                        {employee.casualPending} pending • {casualRemaining} available
+                        {isViewingClosedYear
+                            ? `${displayEmployee.casualExpired ?? 0} expired (closed)`
+                            : `${displayEmployee.casualPending} pending • ${casualRemaining} available`}
                     </span>
                 </div>
 
                 <div className="summary-card card-sick">
                     <span className="card-label">Sick Leave</span>
                     <strong className="card-value">
-                        {employee.sickApproved} / {employee.sickEntitlement}
+                        {displayEmployee.sickApproved} / {displayEmployee.sickEntitlement}
                     </strong>
                     <span className="card-meta">
-                        {employee.sickPending} pending • {sickRemaining} available
+                        {isViewingClosedYear
+                            ? `${displayEmployee.sickExpired ?? 0} expired (closed)`
+                            : `${displayEmployee.sickPending} pending • ${sickRemaining} available`}
                     </span>
                 </div>
 
@@ -222,17 +289,29 @@ function Dashboard() {
                         {otherApproved} / {otherEntitlement}
                     </strong>
                     <span className="card-meta">
-                        {otherPending} pending • {otherRemaining} available
+                        {isViewingClosedYear
+                            ? `${displayEmployee.otherExpired ?? 0} expired (closed)`
+                            : `${otherPending} pending • ${otherRemaining} available`}
                     </span>
                 </div>
 
                 <div className="summary-card">
-                    <span className="card-label">Total Available</span>
-                    <strong className="card-value">{totalRemaining}</strong>
+                    <span className="card-label">
+                        {isViewingClosedYear ? "Total Expired" : "Total Available"}
+                    </span>
+                    <strong className="card-value">
+                        {isViewingClosedYear
+                            ? (displayEmployee.casualExpired ?? 0) +
+                              (displayEmployee.sickExpired ?? 0) +
+                              (displayEmployee.otherExpired ?? 0)
+                            : totalRemaining}
+                    </strong>
                     <span className="card-meta">
-                        {noLeavesLeft
-                            ? "No leaves available"
-                            : `Core: ${casualRemaining + sickRemaining} • Other: ${otherRemaining}`}
+                        {isViewingClosedYear
+                            ? "Year closed (no carry-forward)"
+                            : noLeavesLeft
+                                ? "No leaves available"
+                                : `Core: ${casualRemaining + sickRemaining} • Other: ${otherRemaining}`}
                     </span>
                 </div>
             </section>
@@ -247,9 +326,15 @@ function Dashboard() {
                     >
                         Apply for Leave
                     </button>
-                    {noLeavesLeft && (
+                    {isViewingClosedYear && (
+                        <span className="info-note">
+                            Leave year {displayEmployee.year} is closed. Switch to {employee.year} to
+                            apply for leave.
+                        </span>
+                    )}
+                    {!isViewingClosedYear && noLeavesLeft && (
                         <span className="no-leaves-note">
-                            You have used or reserved all allocated leaves for {employee.year}.
+                            You have used or reserved all allocated leaves for {displayEmployee.year}.
                         </span>
                     )}
                     {!noLeavesLeft && employee.role === "admin" && (
@@ -413,12 +498,12 @@ function Dashboard() {
             </section>
 
             <section className="history-section">
-                <h2>My Leave History — Casual &amp; Sick ({employee.year})</h2>
+                <h2>My Leave History — Casual &amp; Sick ({displayEmployee.year})</h2>
                 {renderHistoryList(history, "No Casual or Sick leaves requested yet.")}
             </section>
 
             <section className="history-section">
-                <h2>My Other Leave History ({employee.year})</h2>
+                <h2>My Other Leave History ({displayEmployee.year})</h2>
                 {renderHistoryList(otherHistory, "No Other Leaves requested yet.")}
             </section>
         </div>

@@ -9,9 +9,13 @@ from db import (
     holidays_collection,
     schedules_collection,
     policies_collection,
+    resets_collection,
+    teams_collection,
+    notices_collection,
 )
 
 CURRENT_YEAR = 2026
+PREV_YEAR = CURRENT_YEAR - 1
 
 SEED_USERS = [
     {
@@ -172,6 +176,115 @@ SEED_BALANCES = [
         "otherPending": 0,
         "otherExpired": 0,
         "isClosed": False,
+    },
+    # Closed 2025 historical balances (demonstrating year-end expiry & no carry-forward)
+    {
+        "employeeId": "ADM001",
+        "year": PREV_YEAR,
+        "casualEntitlement": 12,
+        "casualApproved": 2,
+        "casualPending": 0,
+        "casualExpired": 10,
+        "sickEntitlement": 6,
+        "sickApproved": 1,
+        "sickPending": 0,
+        "sickExpired": 5,
+        "otherEntitlement": 5,
+        "otherApproved": 0,
+        "otherPending": 0,
+        "otherExpired": 5,
+        "isClosed": True,
+        "closedAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00",
+    },
+    {
+        "employeeId": "MGR001",
+        "year": PREV_YEAR,
+        "casualEntitlement": 12,
+        "casualApproved": 5,
+        "casualPending": 0,
+        "casualExpired": 7,
+        "sickEntitlement": 6,
+        "sickApproved": 2,
+        "sickPending": 0,
+        "sickExpired": 4,
+        "otherEntitlement": 5,
+        "otherApproved": 1,
+        "otherPending": 0,
+        "otherExpired": 4,
+        "isClosed": True,
+        "closedAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00",
+    },
+    {
+        "employeeId": "MGR002",
+        "year": PREV_YEAR,
+        "casualEntitlement": 12,
+        "casualApproved": 4,
+        "casualPending": 0,
+        "casualExpired": 8,
+        "sickEntitlement": 6,
+        "sickApproved": 0,
+        "sickPending": 0,
+        "sickExpired": 6,
+        "otherEntitlement": 5,
+        "otherApproved": 0,
+        "otherPending": 0,
+        "otherExpired": 5,
+        "isClosed": True,
+        "closedAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00",
+    },
+    {
+        "employeeId": "EMP001",
+        "year": PREV_YEAR,
+        "casualEntitlement": 12,
+        "casualApproved": 8,
+        "casualPending": 0,
+        "casualExpired": 4,
+        "sickEntitlement": 6,
+        "sickApproved": 3,
+        "sickPending": 0,
+        "sickExpired": 3,
+        "otherEntitlement": 5,
+        "otherApproved": 2,
+        "otherPending": 0,
+        "otherExpired": 3,
+        "isClosed": True,
+        "closedAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00",
+    },
+    {
+        "employeeId": "EMP002",
+        "year": PREV_YEAR,
+        "casualEntitlement": 12,
+        "casualApproved": 6,
+        "casualPending": 0,
+        "casualExpired": 6,
+        "sickEntitlement": 6,
+        "sickApproved": 4,
+        "sickPending": 0,
+        "sickExpired": 2,
+        "otherEntitlement": 5,
+        "otherApproved": 0,
+        "otherPending": 0,
+        "otherExpired": 5,
+        "isClosed": True,
+        "closedAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00",
+    },
+    {
+        "employeeId": "EMP003",
+        "year": PREV_YEAR,
+        "casualEntitlement": 12,
+        "casualApproved": 10,
+        "casualPending": 0,
+        "casualExpired": 2,
+        "sickEntitlement": 6,
+        "sickApproved": 5,
+        "sickPending": 0,
+        "sickExpired": 1,
+        "otherEntitlement": 5,
+        "otherApproved": 1,
+        "otherPending": 0,
+        "otherExpired": 4,
+        "isClosed": True,
+        "closedAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00",
     },
 ]
 
@@ -337,6 +450,72 @@ SEED_LEAVES = [
         "reviewedAt": datetime(2026, 9, 26, 9, 0, tzinfo=timezone.utc).isoformat(),
         "createdAt": datetime(2026, 9, 25, 14, 0, tzinfo=timezone.utc).isoformat(),
     },
+    # Historical 2025 leave records (approved + cancelled)
+    {
+        "leaveId": "LV-2025-01",
+        "year": PREV_YEAR,
+        "employeeId": "EMP001",
+        "employeeName": "John Doe",
+        "employeeEmail": "john.doe@company.com",
+        "leaveType": "Casual Leave",
+        "startDate": f"{PREV_YEAR}-04-07",
+        "endDate": f"{PREV_YEAR}-04-15",
+        "days": 8,
+        "reason": "Spring family vacation",
+        "status": "Approved",
+        "reviewedBy": "MGR001",
+        "reviewedAt": datetime(2025, 4, 2, 10, 0, tzinfo=timezone.utc).isoformat(),
+        "createdAt": datetime(2025, 4, 1, 9, 0, tzinfo=timezone.utc).isoformat(),
+    },
+    {
+        "leaveId": "LV-2025-02",
+        "year": PREV_YEAR,
+        "employeeId": "EMP001",
+        "employeeName": "John Doe",
+        "employeeEmail": "john.doe@company.com",
+        "leaveType": "Sick Leave",
+        "startDate": f"{PREV_YEAR}-07-14",
+        "endDate": f"{PREV_YEAR}-07-16",
+        "days": 3,
+        "reason": "Viral flu recovery",
+        "status": "Approved",
+        "reviewedBy": "ADM001",
+        "reviewedAt": datetime(2025, 7, 13, 11, 0, tzinfo=timezone.utc).isoformat(),
+        "createdAt": datetime(2025, 7, 13, 8, 30, tzinfo=timezone.utc).isoformat(),
+    },
+    {
+        "leaveId": "LV-2025-03",
+        "year": PREV_YEAR,
+        "employeeId": "EMP001",
+        "employeeName": "John Doe",
+        "employeeEmail": "john.doe@company.com",
+        "leaveType": "Other Leave",
+        "otherCategory": "Study / Exam",
+        "startDate": f"{PREV_YEAR}-09-10",
+        "endDate": f"{PREV_YEAR}-09-11",
+        "days": 2,
+        "reason": "Certification workshop",
+        "status": "Approved",
+        "reviewedBy": "MGR001",
+        "reviewedAt": datetime(2025, 9, 5, 14, 0, tzinfo=timezone.utc).isoformat(),
+        "createdAt": datetime(2025, 9, 4, 10, 0, tzinfo=timezone.utc).isoformat(),
+    },
+    {
+        "leaveId": "LV-2025-04",
+        "year": PREV_YEAR,
+        "employeeId": "EMP001",
+        "employeeName": "John Doe",
+        "employeeEmail": "john.doe@company.com",
+        "leaveType": "Casual Leave",
+        "startDate": f"{PREV_YEAR}-11-10",
+        "endDate": f"{PREV_YEAR}-11-11",
+        "days": 2,
+        "reason": "Cancelled travel plans",
+        "status": "Cancelled",
+        "reviewedBy": None,
+        "reviewedAt": datetime(2025, 11, 5, 9, 0, tzinfo=timezone.utc).isoformat(),
+        "createdAt": datetime(2025, 11, 3, 9, 0, tzinfo=timezone.utc).isoformat(),
+    },
 ]
 
 SEED_SCHEDULES = [
@@ -375,6 +554,34 @@ SEED_POLICY = {
     ],
 }
 
+SEED_TEAMS = [
+    {"name": "HR", "createdAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00"},
+    {"name": "Operations", "createdAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00"},
+    {"name": "Engineering", "createdAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00"},
+]
+
+SEED_NOTICES = [
+    {
+        "noticeId": "NOT-101",
+        "title": "Annual Leave Year Policy",
+        "message": (
+            f"The {CURRENT_YEAR} leave year runs Jan 1 to Dec 31. Unused Casual and Sick leaves "
+            "expire at year-end with no carry-forward."
+        ),
+        "isActive": True,
+        "createdBy": "ADM001",
+        "createdAt": f"{CURRENT_YEAR}-01-02T09:00:00+00:00",
+    },
+    {
+        "noticeId": "NOT-102",
+        "title": "Operations Saturday Schedule",
+        "message": "Operations team follows a Monday–Saturday working schedule unless a holiday or exception applies.",
+        "isActive": True,
+        "createdBy": "ADM001",
+        "createdAt": f"{CURRENT_YEAR}-01-05T09:00:00+00:00",
+    },
+]
+
 
 def seed_database():
     users_collection.create_index("email", unique=True)
@@ -387,6 +594,9 @@ def seed_database():
     schedules_collection.create_index([("scope", 1), ("targetId", 1)], unique=True)
     holidays_collection.create_index("date", unique=True)
     policies_collection.create_index("configId", unique=True)
+    resets_collection.create_index("year", unique=True)
+    teams_collection.create_index("name", unique=True)
+    notices_collection.create_index("noticeId", unique=True)
 
     users_collection.delete_many({})
     balances_collection.delete_many({})
@@ -395,12 +605,26 @@ def seed_database():
     schedules_collection.delete_many({})
     holidays_collection.delete_many({})
     policies_collection.delete_many({})
+    resets_collection.delete_many({})
+    teams_collection.delete_many({})
+    notices_collection.delete_many({})
 
     users_collection.insert_many(SEED_USERS)
     balances_collection.insert_many(SEED_BALANCES)
     schedules_collection.insert_many(SEED_SCHEDULES)
     holidays_collection.insert_many(SEED_HOLIDAYS)
     policies_collection.insert_one(SEED_POLICY)
+    teams_collection.insert_many(SEED_TEAMS)
+    notices_collection.insert_many(SEED_NOTICES)
+    resets_collection.insert_one(
+        {
+            "year": CURRENT_YEAR,
+            "firstExecutedAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00",
+            "lastExecutedAt": f"{CURRENT_YEAR}-01-01T00:00:00+00:00",
+            "lastActorId": "SYSTEM",
+            "executionCount": 1,
+        }
+    )
 
     user_map = {u["empId"]: u for u in SEED_USERS}
     enriched_leaves = []
