@@ -683,6 +683,209 @@ export const fetchAuditLogs = createAsyncThunk(
     }
 );
 
+export const fetchManagedTeams = createAsyncThunk(
+    "leaves/fetchManagedTeams",
+    async (statusFilter = "ALL", { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const qs = statusFilter && statusFilter !== "ALL" ? `?status=${encodeURIComponent(statusFilter)}` : "";
+            const data = await requestJson(`${API_BASE_URL}/teams${qs}`, { token });
+            return data.teams || [];
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load teams.");
+        }
+    }
+);
+
+export const fetchMyTeams = createAsyncThunk(
+    "leaves/fetchMyTeams",
+    async (_, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/my-teams`, { token });
+            return data.teams || [];
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load your teams.");
+        }
+    }
+);
+
+export const createManagedTeam = createAsyncThunk(
+    "leaves/createManagedTeam",
+    async (payload, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/teams`, {
+                method: "POST",
+                token,
+                body: JSON.stringify(payload),
+            });
+            return data.team;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to create team.");
+        }
+    }
+);
+
+export const updateManagedTeam = createAsyncThunk(
+    "leaves/updateManagedTeam",
+    async ({ teamId, ...payload }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(`${API_BASE_URL}/teams/${encodeURIComponent(teamId)}`, {
+                method: "PUT",
+                token,
+                body: JSON.stringify(payload),
+            });
+            return data.team;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to update team.");
+        }
+    }
+);
+
+export const updateManagedTeamStatus = createAsyncThunk(
+    "leaves/updateManagedTeamStatus",
+    async ({ teamId, status: newStatus }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(
+                `${API_BASE_URL}/teams/${encodeURIComponent(teamId)}/status`,
+                {
+                    method: "PATCH",
+                    token,
+                    body: JSON.stringify({ status: newStatus }),
+                }
+            );
+            return data.team;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to update team status.");
+        }
+    }
+);
+
+export const deleteManagedTeam = createAsyncThunk(
+    "leaves/deleteManagedTeam",
+    async (teamId, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            await requestJson(`${API_BASE_URL}/teams/${encodeURIComponent(teamId)}`, {
+                method: "DELETE",
+                token,
+            });
+            return teamId;
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to delete team.");
+        }
+    }
+);
+
+export const fetchTeamDetail = createAsyncThunk(
+    "leaves/fetchTeamDetail",
+    async (teamId, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(`${API_BASE_URL}/teams/${encodeURIComponent(teamId)}`, {
+                token,
+            });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load team details.");
+        }
+    }
+);
+
+export const addTeamMembers = createAsyncThunk(
+    "leaves/addTeamMembers",
+    async ({ teamId, employeeIds }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(
+                `${API_BASE_URL}/teams/${encodeURIComponent(teamId)}/members`,
+                {
+                    method: "POST",
+                    token,
+                    body: JSON.stringify({ employeeIds }),
+                }
+            );
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to add team members.");
+        }
+    }
+);
+
+export const removeTeamMember = createAsyncThunk(
+    "leaves/removeTeamMember",
+    async ({ teamId, empId }, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(
+                `${API_BASE_URL}/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(empId)}`,
+                { method: "DELETE", token }
+            );
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to remove team member.");
+        }
+    }
+);
+
+export const transferTeamMember = createAsyncThunk(
+    "leaves/transferTeamMember",
+    async (payload, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(`${API_BASE_URL}/teams/transfer`, {
+                method: "POST",
+                token,
+                body: JSON.stringify(payload),
+            });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to transfer employee.");
+        }
+    }
+);
+
+export const fetchTeamLeaves = createAsyncThunk(
+    "leaves/fetchTeamLeaves",
+    async (teamId, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(`${API_BASE_URL}/teams/${encodeURIComponent(teamId)}/leaves`, {
+                token,
+            });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load team leave calendar.");
+        }
+    }
+);
+
+export const searchEmployees = createAsyncThunk(
+    "leaves/searchEmployees",
+    async (q = "", { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            const data = await requestJson(
+                `${API_BASE_URL}/employees/search?q=${encodeURIComponent(q)}`,
+                { token }
+            );
+            return data.employees || [];
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to search employees.");
+        }
+    }
+);
+
+export const fetchDashboardSummary = createAsyncThunk(
+    "leaves/fetchDashboardSummary",
+    async (_, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(`${API_BASE_URL}/dashboard/summary`, { token });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load dashboard summary.");
+        }
+    }
+);
+
 
 const initialState = {
     token: localStorage.getItem(TOKEN_KEY) || null,
@@ -749,6 +952,14 @@ const initialState = {
     auditActors: [],
     auditLoading: false,
     auditError: null,
+    managedTeams: [],
+    myTeams: [],
+    selectedTeamDetail: null,
+    teamCalendarData: null,
+    employeeSearchResults: [],
+    dashboardSummary: null,
+    managedTeamsLoading: false,
+    managedTeamsError: null,
 };
 
 const leaveSlice = createSlice({
@@ -795,6 +1006,13 @@ const leaveSlice = createSlice({
             state.auditActions = [];
             state.auditActors = [];
             state.auditError = null;
+            state.managedTeams = [];
+            state.myTeams = [];
+            state.selectedTeamDetail = null;
+            state.teamCalendarData = null;
+            state.employeeSearchResults = [];
+            state.dashboardSummary = null;
+            state.managedTeamsError = null;
         },
         clearLeaveError: (state) => {
             state.leaveError = null;
@@ -1198,6 +1416,58 @@ const leaveSlice = createSlice({
             .addCase(fetchAuditLogs.rejected, (state, action) => {
                 state.auditLoading = false;
                 state.auditError = action.payload || "Failed to load audit logs.";
+            })
+            .addCase(fetchManagedTeams.pending, (state) => {
+                state.managedTeamsLoading = true;
+                state.managedTeamsError = null;
+            })
+            .addCase(fetchManagedTeams.fulfilled, (state, action) => {
+                state.managedTeamsLoading = false;
+                state.managedTeams = action.payload;
+            })
+            .addCase(fetchManagedTeams.rejected, (state, action) => {
+                state.managedTeamsLoading = false;
+                state.managedTeamsError = action.payload || "Failed to load teams.";
+            })
+            .addCase(fetchMyTeams.fulfilled, (state, action) => {
+                state.myTeams = action.payload;
+            })
+            .addCase(createManagedTeam.fulfilled, (state, action) => {
+                if (action.payload) state.managedTeams.push(action.payload);
+                state.managedTeamsError = null;
+            })
+            .addCase(createManagedTeam.rejected, (state, action) => {
+                state.managedTeamsError = action.payload || "Failed to create team.";
+            })
+            .addCase(updateManagedTeam.fulfilled, (state, action) => {
+                const updated = action.payload;
+                state.managedTeams = state.managedTeams.map((t) =>
+                    t.teamId === updated.teamId ? updated : t
+                );
+                state.managedTeamsError = null;
+            })
+            .addCase(updateManagedTeamStatus.fulfilled, (state, action) => {
+                const updated = action.payload;
+                state.managedTeams = state.managedTeams.map((t) =>
+                    t.teamId === updated.teamId ? updated : t
+                );
+            })
+            .addCase(deleteManagedTeam.fulfilled, (state, action) => {
+                state.managedTeams = state.managedTeams.filter(
+                    (t) => t.teamId !== action.payload
+                );
+            })
+            .addCase(fetchTeamDetail.fulfilled, (state, action) => {
+                state.selectedTeamDetail = action.payload;
+            })
+            .addCase(fetchTeamLeaves.fulfilled, (state, action) => {
+                state.teamCalendarData = action.payload;
+            })
+            .addCase(searchEmployees.fulfilled, (state, action) => {
+                state.employeeSearchResults = action.payload;
+            })
+            .addCase(fetchDashboardSummary.fulfilled, (state, action) => {
+                state.dashboardSummary = action.payload;
             });
     },
 });

@@ -5,6 +5,8 @@ import {
     cancelLeave,
     clearLeaveError,
     clearPreview,
+    fetchDashboardSummary,
+    fetchMyTeams,
     fetchMyYearSummary,
     fetchPolicy,
     logout,
@@ -29,6 +31,8 @@ function Dashboard() {
         policy,
         myYearSummary,
         myYearLoading,
+        myTeams,
+        dashboardSummary,
     } = useSelector((state) => state.leaves);
 
     const [selectedYear, setSelectedYear] = useState(null);
@@ -45,6 +49,13 @@ function Dashboard() {
             dispatch(fetchPolicy());
         }
     }, [dispatch, employee?.id, policy]);
+
+    useEffect(() => {
+        if (employee?.id) {
+            dispatch(fetchMyTeams());
+            dispatch(fetchDashboardSummary());
+        }
+    }, [dispatch, employee?.id]);
 
     useEffect(() => {
         if (isFormOpen && startDate && endDate) {
@@ -224,7 +235,37 @@ function Dashboard() {
                 </div>
             </header>
 
+            {dashboardSummary?.unreadImportantCount > 0 && (
+                <div className="error-message">
+                    You have {dashboardSummary.unreadImportantCount} unread Important/Urgent notice(s) on your Notice Board.
+                </div>
+            )}
+
             <NoticeBoard />
+
+            <section className="notices-banner">
+                <div className="section-header-row">
+                    <h2>My Teams &amp; Projects ({myTeams.length})</h2>
+                    <span className="card-meta">Read-only · Assigned by management</span>
+                </div>
+                {myTeams.length === 0 ? (
+                    <p className="empty-history">You are not assigned to any active project teams yet.</p>
+                ) : (
+                    <div className="my-teams-grid">
+                        {myTeams.map((t) => (
+                            <div key={t.teamId} className="summary-card">
+                                <strong>{t.name}</strong>
+                                {t.projectName && (
+                                    <span className="card-meta">Project: {t.projectName}</span>
+                                )}
+                                {t.description && (
+                                    <span className="card-meta">{t.description}</span>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </section>
 
             <section className="summary-grid summary-grid-5">
                 <div className="summary-card">
