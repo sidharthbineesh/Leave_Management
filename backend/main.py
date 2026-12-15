@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from pymongo.errors import PyMongoError
 from pymongo import ReturnDocument
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from calendar_utils import calculate_leave_days, get_effective_schedule
 from email_utils import send_notice_emails
 
@@ -479,16 +479,26 @@ def get_or_create_balance(emp_id:str, year:int, create_if_missing: bool = True)-
     return new_balance
 
 
-def log_audit(actor_id:str, action:str, target_id:str, details:str):
-    audit_collection.insert_one(
-        {
-            "actorId":actor_id,
-            "action":action,
-            "targetId":target_id,
-            "details":details,
-            "createdAt":datetime.now(timezone.utc).isoformat(),
-        }
-    )
+def log_audit(
+    actor_id: str,
+    action: str,
+    target_id: str,
+    details: str,
+    previous_value: Any = None,
+    new_value: Any = None,
+):
+    entry: dict[str, Any] = {
+        "actorId": actor_id,
+        "action": action,
+        "targetId": target_id,
+        "details": details,
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+    }
+    if previous_value is not None:
+        entry["previousValue"] = previous_value
+    if new_value is not None:
+        entry["newValue"] = new_value
+    audit_collection.insert_one(entry)
 
 def serialize_leave(doc: dict) -> dict:
     return {
@@ -1820,11 +1830,31 @@ def delete_attachment_files(attachments: list[dict]) -> None:
                 pass
 
 
+def resolve_creator_names(notices: list[dict]) -> dict[str, str]:
+    missing_ids = sorted(
+        {
+            n["createdBy"]
+            for n in notices
+            if n.get("createdBy") and not n.get("createdByName")
+        }
+    )
+    if not missing_ids:
+        return {}
+    return {
+        u["empId"]: u["name"]
+        for u in users_collection.find(
+            {"empId": {"$in": missing_ids}}, {"_id": 0, "empId": 1, "name": 1}
+        )
+        if u.get("empId") and u.get("name")
+    }
+
+
 def serialize_notice_for_client(
     notice: dict,
     read_doc: Optional[dict] = None,
     targeted_count: Optional[int] = None,
     read_count: Optional[int] = None,
+    creator_name: Optional[str] = None,
 ) -> dict:
     pub_flag = is_notice_published(notice)
     attachments = [
@@ -1850,7 +1880,7 @@ def serialize_notice_for_client(
         "expiryDate": notice.get("expiryDate"),
         "attachments": attachments,
         "createdBy": notice.get("createdBy"),
-        "createdByName": notice.get("createdByName") or notice.get("createdBy"),
+        "createdByName": notice.get("createdByName") or creator_name or notice.get("createdBy"),
         "createdByRole": notice.get("createdByRole", "admin"),
         "createdAt": notice.get("createdAt"),
         "updatedAt": notice.get("updatedAt") or notice.get("createdAt"),
@@ -1920,6 +1950,7 @@ def list_active_notices(
     now_iso = datetime.now(timezone.utc).isoformat()
     docs = list(notices_collection.find({}, {"_id": 0}).sort("createdAt", -1))
     visible = [d for d in docs if is_notice_visible_to_user(d, current_user, now_iso)]
+    creator_names = resolve_creator_names(visible)
 
     notice_ids = [d["noticeId"] for d in visible]
     reads_map = {
@@ -1954,7 +1985,13 @@ def list_active_notices(
             haystack = f"{d.get('title', '')} {d.get('message', '')}".lower()
             if search_lower not in haystack:
                 continue
-        filtered.append(serialize_notice_for_client(d, read_doc=read_doc))
+        filtered.append(
+            serialize_notice_for_client(
+                d,
+                read_doc=read_doc,
+                creator_name=creator_names.get(d.get("createdBy")),
+            )
+        )
 
     filtered.sort(
         key=lambda n: n.get("publicationDate") or n.get("createdAt") or "",
@@ -1986,7 +2023,14 @@ def get_notice_detail(
         {"noticeId": notice_id, "employeeId": current_user["empId"]},
         {"_id": 0},
     )
-    return {"notice": serialize_notice_for_client(doc, read_doc=read_doc)}
+    creator_names = resolve_creator_names([doc])
+    return {
+        "notice": serialize_notice_for_client(
+            doc,
+            read_doc=read_doc,
+            creator_name=creator_names.get(doc.get("createdBy")),
+        )
+    }
 
 
 @app.post("/api/notices/{notice_id}/read")
@@ -2063,6 +2107,7 @@ def list_managed_notices(
     if current_user.get("role") == "manager":
         query["createdBy"] = current_user["empId"]
     docs = list(notices_collection.find(query, {"_id": 0}).sort("createdAt", -1))
+    creator_names = resolve_creator_names(docs)
 
     result = []
     for d in docs:
@@ -2077,7 +2122,10 @@ def list_managed_notices(
         ) if targeted_ids else 0
         result.append(
             serialize_notice_for_client(
-                d, targeted_count=len(targeted_ids), read_count=read_count
+                d,
+                targeted_count=len(targeted_ids),
+                read_count=read_count,
+                creator_name=creator_names.get(d.get("createdBy")),
             )
         )
     return {
@@ -2145,14 +2193,33 @@ def create_managed_notice(
         ],
     }
     notices_collection.insert_one(doc)
+    notice_snapshot = {
+        "title": title,
+        "audienceType": payload.audienceType,
+        "targetTeams": target_teams,
+        "category": category,
+        "priority": payload.priority,
+        "isPublished": bool(pub_flag),
+        "publicationDate": pub_date,
+        "expiryDate": exp_date,
+    }
     log_audit(
         current_user["empId"],
         "CREATE_NOTICE",
         notice_id,
         f"{title} (audience={payload.audienceType}, priority={payload.priority})",
+        previous_value=None,
+        new_value=notice_snapshot,
     )
     if pub_flag:
-        log_audit(current_user["empId"], "PUBLISH_NOTICE", notice_id, title)
+        log_audit(
+            current_user["empId"],
+            "PUBLISH_NOTICE",
+            notice_id,
+            title,
+            previous_value={"isPublished": False},
+            new_value={"isPublished": True},
+        )
         maybe_send_notice_emails(background_tasks, doc)
 
     doc.pop("_id", None)
@@ -2250,13 +2317,43 @@ def update_managed_notice(
     delete_attachment_files(removed_atts)
     updated.pop("_id", None)
 
-    log_audit(current_user["empId"], "UPDATE_NOTICE", notice_id, title)
+    prev_notice_snapshot = {
+        "title": existing.get("title"),
+        "category": existing.get("category"),
+        "priority": existing.get("priority"),
+        "audienceType": existing.get("audienceType"),
+        "targetTeams": existing.get("targetTeams", []),
+        "isPublished": was_published,
+        "expiryDate": existing.get("expiryDate"),
+    }
+    new_notice_snapshot = {
+        "title": title,
+        "category": category,
+        "priority": new_priority,
+        "audienceType": new_audience,
+        "targetTeams": target_teams,
+        "isPublished": pub_flag,
+        "expiryDate": exp_date,
+    }
+    log_audit(
+        current_user["empId"],
+        "UPDATE_NOTICE",
+        notice_id,
+        title,
+        previous_value=prev_notice_snapshot,
+        new_value=new_notice_snapshot,
+    )
     if existing.get("audienceType") != new_audience or existing.get("targetTeams", []) != target_teams:
         log_audit(
             current_user["empId"],
             "UPDATE_NOTICE_AUDIENCE",
             notice_id,
             f"{new_audience}: {','.join(target_teams) or 'ALL'}",
+            previous_value={
+                "audienceType": existing.get("audienceType", "organization"),
+                "targetTeams": existing.get("targetTeams", []),
+            },
+            new_value={"audienceType": new_audience, "targetTeams": target_teams},
         )
     if existing.get("expiryDate") != exp_date:
         log_audit(
@@ -2264,12 +2361,28 @@ def update_managed_notice(
             "UPDATE_NOTICE_EXPIRY",
             notice_id,
             exp_date or "NONE",
+            previous_value={"expiryDate": existing.get("expiryDate")},
+            new_value={"expiryDate": exp_date},
         )
     if not was_published and pub_flag:
-        log_audit(current_user["empId"], "PUBLISH_NOTICE", notice_id, title)
+        log_audit(
+            current_user["empId"],
+            "PUBLISH_NOTICE",
+            notice_id,
+            title,
+            previous_value={"isPublished": False},
+            new_value={"isPublished": True},
+        )
         maybe_send_notice_emails(background_tasks, updated)
     elif was_published and not pub_flag:
-        log_audit(current_user["empId"], "UNPUBLISH_NOTICE", notice_id, title)
+        log_audit(
+            current_user["empId"],
+            "UNPUBLISH_NOTICE",
+            notice_id,
+            title,
+            previous_value={"isPublished": True},
+            new_value={"isPublished": False},
+        )
 
     targeted_ids = {u["empId"] for u in get_targeted_employees(updated)}
     read_count = notice_reads_collection.count_documents(
@@ -2326,6 +2439,8 @@ def toggle_publish_notice(
         "PUBLISH_NOTICE" if pub_flag else "UNPUBLISH_NOTICE",
         notice_id,
         updated.get("title", ""),
+        previous_value={"isPublished": was_published},
+        new_value={"isPublished": pub_flag},
     )
     if not was_published and pub_flag:
         maybe_send_notice_emails(background_tasks, updated)
@@ -2355,7 +2470,17 @@ def delete_managed_notice(
     notice_reads_collection.delete_many({"noticeId": notice_id})
     delete_attachment_files(existing.get("attachments") or [])
     log_audit(
-        current_user["empId"], "DELETE_NOTICE", notice_id, existing.get("title", "")
+        current_user["empId"],
+        "DELETE_NOTICE",
+        notice_id,
+        existing.get("title", ""),
+        previous_value={
+            "title": existing.get("title"),
+            "audienceType": existing.get("audienceType", "organization"),
+            "targetTeams": existing.get("targetTeams", []),
+            "isPublished": is_notice_published(existing),
+        },
+        new_value=None,
     )
     return {"deleted": notice_id}
 
@@ -2410,6 +2535,7 @@ def update_admin_notice_settings(
     payload: NoticeEmailSettingsRequest,
     current_user: dict = Depends(require_roles("admin")),
 ):
+    prev_config = get_notice_email_config()
     config = {
         "key": "notice_email_config",
         "enabled": bool(payload.enabled),
@@ -2424,6 +2550,11 @@ def update_admin_notice_settings(
         "UPDATE_NOTICE_SETTINGS",
         "notice_email_config",
         f"enabled={config['enabled']}, priorities={','.join(config['notifyOnPriorities'])}",
+        previous_value=prev_config,
+        new_value={
+            "enabled": config["enabled"],
+            "notifyOnPriorities": config["notifyOnPriorities"],
+        },
     )
     return {
         "settings": {
@@ -2546,31 +2677,30 @@ def ensure_legacy_teams_migrated() -> None:
             updates["updatedAt"] = now_iso
             teams_collection.update_one({"_id": t["_id"]}, {"$set": updates})
 
-    if team_memberships_collection.count_documents({}) == 0:
-        teams_by_name = {
-            t["name"]: t["teamId"]
-            for t in teams_collection.find({}, {"_id": 0, "name": 1, "teamId": 1})
-            if t.get("name") and t.get("teamId")
-        }
-        for u in users_collection.find({"isActive": True}, {"_id": 0, "empId": 1, "team": 1}):
-            t_name = (u.get("team") or "").strip()
-            t_id = teams_by_name.get(t_name)
-            if t_id and u.get("empId"):
-                team_memberships_collection.update_one(
-                    {"teamId": t_id, "employeeId": u["empId"], "isActive": True},
+    teams_by_name = {
+        t["name"]: t["teamId"]
+        for t in teams_collection.find({}, {"_id": 0, "name": 1, "teamId": 1})
+        if t.get("name") and t.get("teamId")
+    }
+    for u in users_collection.find({"isActive": True}, {"_id": 0, "empId": 1, "team": 1}):
+        t_name = (u.get("team") or "").strip()
+        t_id = teams_by_name.get(t_name)
+        if t_id and u.get("empId"):
+            already_recorded = team_memberships_collection.find_one(
+                {"teamId": t_id, "employeeId": u["empId"]}
+            )
+            if not already_recorded:
+                team_memberships_collection.insert_one(
                     {
-                        "$setOnInsert": {
-                            "membershipId": f"MEM-{uuid4().hex[:10]}",
-                            "teamId": t_id,
-                            "employeeId": u["empId"],
-                            "isActive": True,
-                            "assignedBy": "SYSTEM",
-                            "assignedAt": now_iso,
-                            "removedBy": None,
-                            "removedAt": None,
-                        }
-                    },
-                    upsert=True,
+                        "membershipId": f"MEM-{uuid4().hex[:10]}",
+                        "teamId": t_id,
+                        "employeeId": u["empId"],
+                        "isActive": True,
+                        "assignedBy": "SYSTEM",
+                        "assignedAt": now_iso,
+                        "removedBy": None,
+                        "removedAt": None,
+                    }
                 )
 
 
@@ -2625,6 +2755,8 @@ def add_team_members_internal(
             "ADD_TEAM_MEMBER",
             f"{team_id}:{emp_id}",
             f"Added {emp_id} to {team_name}",
+            previous_value={"isActive": False},
+            new_value={"teamId": team_id, "teamName": team_name, "employeeId": emp_id, "isActive": True},
         )
     return added
 
@@ -2712,6 +2844,8 @@ def create_managed_team(
         "CREATE_TEAM",
         team_id,
         f"Created team '{name}' (project={doc['projectName']}, status={doc['status']})",
+        previous_value=None,
+        new_value={"name": name, "projectName": doc["projectName"], "status": doc["status"]},
     )
     added = add_team_members_internal(
         team_id, payload.memberIds, current_user["empId"], name
@@ -2767,6 +2901,16 @@ def update_managed_team(
         "UPDATE_TEAM",
         team_id,
         f"Updated {', '.join(k for k in updates if k not in ('nameLower', 'updatedAt'))}",
+        previous_value={
+            "name": existing.get("name"),
+            "description": existing.get("description", ""),
+            "projectName": existing.get("projectName", ""),
+        },
+        new_value={
+            "name": updated.get("name"),
+            "description": updated.get("description", ""),
+            "projectName": updated.get("projectName", ""),
+        },
     )
     member_count = team_memberships_collection.count_documents(
         {"teamId": team_id, "isActive": True}
@@ -2780,6 +2924,10 @@ def update_team_status(
     payload: TeamStatusRequest,
     current_user: dict = Depends(require_roles("manager", "admin")),
 ):
+    existing_team = teams_collection.find_one({"teamId": team_id})
+    if not existing_team:
+        raise HTTPException(status_code=404, detail="Team not found.")
+    prev_status = existing_team.get("status", "Active")
     updated = teams_collection.find_one_and_update(
         {"teamId": team_id},
         {
@@ -2798,6 +2946,8 @@ def update_team_status(
         action,
         team_id,
         f"{updated['name']} -> {payload.status}",
+        previous_value={"status": prev_status},
+        new_value={"status": payload.status},
     )
     member_count = team_memberships_collection.count_documents(
         {"teamId": team_id, "isActive": True}
@@ -2822,7 +2972,18 @@ def delete_managed_team(
             detail="Remove active members or deactivate the team before deleting it.",
         )
     teams_collection.delete_one({"teamId": team_id})
-    log_audit(current_user["empId"], "DELETE_TEAM", team_id, existing.get("name", ""))
+    log_audit(
+        current_user["empId"],
+        "DELETE_TEAM",
+        team_id,
+        existing.get("name", ""),
+        previous_value={
+            "name": existing.get("name"),
+            "projectName": existing.get("projectName", ""),
+            "status": existing.get("status", "Active"),
+        },
+        new_value=None,
+    )
     return {"deleted": team_id}
 
 
@@ -2962,6 +3123,8 @@ def remove_team_member(
         "REMOVE_TEAM_MEMBER",
         f"{team_id}:{cleaned_emp}",
         f"Removed {cleaned_emp} from {team_doc['name']}",
+        previous_value={"teamId": team_id, "teamName": team_doc["name"], "employeeId": cleaned_emp, "isActive": True},
+        new_value={"isActive": False},
     )
     return {"removed": cleaned_emp, "teamId": team_id}
 
@@ -3011,6 +3174,8 @@ def transfer_team_member(
         "TRANSFER_TEAM_MEMBER",
         emp_id,
         f"Transferred {emp_id} from {from_team['name']} to {to_team['name']}",
+        previous_value={"teamId": payload.fromTeamId, "teamName": from_team["name"]},
+        new_value={"teamId": payload.toTeamId, "teamName": to_team["name"]},
     )
     return {"transferred": emp_id, "fromTeamId": payload.fromTeamId, "toTeamId": payload.toTeamId}
 
@@ -3130,6 +3295,56 @@ def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
                 }
             )
 
+        on_leave_today = [
+            serialize_leave(lv)
+            for lv in leaves_collection.find(
+                {
+                    "status": "Approved",
+                    "startDate": {"$lte": today_str},
+                    "endDate": {"$gte": today_str},
+                },
+                {"_id": 0},
+            ).sort("startDate", 1)
+        ]
+        upcoming_team_leaves = [
+            serialize_leave(lv)
+            for lv in leaves_collection.find(
+                {"status": "Approved", "startDate": {"$gt": today_str}},
+                {"_id": 0},
+            ).sort("startDate", 1)
+        ][:8]
+
+        sorted_active_notices = sorted(
+            active_notices_all,
+            key=lambda n: n.get("publicationDate") or n.get("createdAt") or "",
+            reverse=True,
+        )[:5]
+        recent_notices = []
+        for n in sorted_active_notices:
+            targeted_ids = {u["empId"] for u in get_targeted_employees(n)}
+            r_count = (
+                notice_reads_collection.count_documents(
+                    {
+                        "noticeId": n["noticeId"],
+                        "employeeId": {"$in": list(targeted_ids)},
+                        "isRead": True,
+                    }
+                )
+                if targeted_ids
+                else 0
+            )
+            recent_notices.append(
+                {
+                    "noticeId": n["noticeId"],
+                    "title": n["title"],
+                    "priority": n.get("priority", "Normal"),
+                    "category": n.get("category", "General Announcement"),
+                    "publicationDate": n.get("publicationDate") or n.get("createdAt"),
+                    "targetedCount": len(targeted_ids),
+                    "readCount": r_count,
+                }
+            )
+
         return {
             "role": role,
             "totalActiveTeams": len(active_teams),
@@ -3143,6 +3358,9 @@ def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
             "onLeaveTodayCount": on_leave_today_count,
             "upcomingLeavesCount": upcoming_leaves_count,
             "teamDistribution": team_distribution,
+            "onLeaveToday": on_leave_today,
+            "upcomingTeamLeaves": upcoming_team_leaves,
+            "recentNotices": recent_notices,
         }
 
     # Employee summary
@@ -3160,9 +3378,25 @@ def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
     my_team_ids = team_memberships_collection.distinct(
         "teamId", {"employeeId": current_user["empId"], "isActive": True}
     )
+    my_upcoming = [
+        serialize_leave(lv)
+        for lv in leaves_collection.find(
+            {
+                "employeeId": current_user["empId"],
+                "status": "Approved",
+                "endDate": {"$gte": today_str},
+            },
+            {"_id": 0},
+        ).sort("startDate", 1)
+    ][:5]
+    my_pending_count = leaves_collection.count_documents(
+        {"employeeId": current_user["empId"], "status": "Pending"}
+    )
     return {
         "role": role,
         "assignedTeamsCount": len(my_team_ids),
         "visibleNoticesCount": len(visible_notices),
         "unreadImportantCount": unread_important,
+        "upcomingApprovedLeaves": my_upcoming,
+        "pendingLeavesCount": my_pending_count,
     }

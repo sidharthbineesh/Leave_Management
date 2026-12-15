@@ -1,7 +1,6 @@
-import unittest
 from copy import deepcopy
-from unittest.mock import patch
 
+import pytest
 from fastapi import HTTPException
 import main
 
@@ -128,131 +127,152 @@ class FakeCollection:
                     seen.append(val)
         return seen
 
+    def count_documents(self, query=None):
+        return sum(1 for doc in self.docs if self._matches(doc, query or {}))
 
-class AdminManagementTests(unittest.TestCase):
-    def setUp(self):
-        self.admin = {
-            "empId": "ADM001",
-            "name": "HR Admin",
-            "email": "admin@company.com",
-            "role": "admin",
-            "team": "HR",
-            "isActive": True,
-        }
-        self.users = FakeCollection([self.admin])
-        self.balances = FakeCollection()
-        self.policies = FakeCollection(
-            [
-                {
-                    "configId": "default",
-                    "defaultCasualEntitlement": 12,
-                    "defaultSickEntitlement": 6,
-                    "defaultOtherEntitlement": 5,
-                    "otherCategories": [{"name": "Special Leave", "isActive": True}],
-                }
-            ]
-        )
-        self.teams = FakeCollection([{"name": "HR"}])
-        self.notices = FakeCollection()
-        self.audit = FakeCollection()
-        self.resets = FakeCollection()
-        self.leaves = FakeCollection()
-        self.schedules = FakeCollection()
+    def delete_one(self, query):
+        for idx, doc in enumerate(self.docs):
+            if self._matches(doc, query):
+                self.docs.pop(idx)
+                return 1
+        return 0
 
-        self.patchers = [
-            patch.object(main, "users_collection", self.users),
-            patch.object(main, "balances_collection", self.balances),
-            patch.object(main, "policies_collection", self.policies),
-            patch.object(main, "teams_collection", self.teams),
-            patch.object(main, "notices_collection", self.notices),
-            patch.object(main, "audit_collection", self.audit),
-            patch.object(main, "resets_collection", self.resets),
-            patch.object(main, "leaves_collection", self.leaves),
-            patch.object(main, "schedules_collection", self.schedules),
+    def delete_many(self, query):
+        before = len(self.docs)
+        self.docs = [doc for doc in self.docs if not self._matches(doc, query)]
+        return before - len(self.docs)
+
+
+@pytest.fixture
+def admin_env(monkeypatch):
+    admin = {
+        "empId": "ADM001",
+        "name": "HR Admin",
+        "email": "admin@company.com",
+        "role": "admin",
+        "team": "HR",
+        "isActive": True,
+    }
+    users = FakeCollection([admin])
+    balances = FakeCollection()
+    policies = FakeCollection(
+        [
+            {
+                "configId": "default",
+                "defaultCasualEntitlement": 12,
+                "defaultSickEntitlement": 6,
+                "defaultOtherEntitlement": 5,
+                "otherCategories": [{"name": "Special Leave", "isActive": True}],
+            }
         ]
-        for p in self.patchers:
-            p.start()
+    )
+    teams = FakeCollection([{"name": "HR"}])
+    team_memberships = FakeCollection()
+    notices = FakeCollection()
+    notice_reads = FakeCollection()
+    audit = FakeCollection()
+    resets = FakeCollection()
+    leaves = FakeCollection()
+    schedules = FakeCollection()
 
-    def tearDown(self):
-        for p in self.patchers:
-            p.stop()
+    monkeypatch.setattr(main, "users_collection", users)
+    monkeypatch.setattr(main, "balances_collection", balances)
+    monkeypatch.setattr(main, "policies_collection", policies)
+    monkeypatch.setattr(main, "teams_collection", teams)
+    monkeypatch.setattr(main, "team_memberships_collection", team_memberships)
+    monkeypatch.setattr(main, "notices_collection", notices)
+    monkeypatch.setattr(main, "notice_reads_collection", notice_reads)
+    monkeypatch.setattr(main, "audit_collection", audit)
+    monkeypatch.setattr(main, "resets_collection", resets)
+    monkeypatch.setattr(main, "leaves_collection", leaves)
+    monkeypatch.setattr(main, "schedules_collection", schedules)
 
-    def test_user_and_team_crud_and_self_guard(self):
-        created = main.create_admin_user(
-            main.AdminUserCreateRequest(
-                empId="emp010",
-                name="Taylor Brooks",
-                email="Taylor.Brooks@company.com",
-                password="password123",
-                role="employee",
-                team="Finance",
-            ),
-            current_user=self.admin,
+    return {
+        "admin": admin,
+        "users": users,
+        "balances": balances,
+        "teams": teams,
+        "notices": notices,
+        "audit": audit,
+    }
+
+
+def test_user_and_team_crud_and_self_guard(admin_env):
+    admin = admin_env["admin"]
+    balances = admin_env["balances"]
+
+    created = main.create_admin_user(
+        main.AdminUserCreateRequest(
+            empId="emp010",
+            name="Taylor Brooks",
+            email="Taylor.Brooks@company.com",
+            password="password123",
+            role="employee",
+            team="Finance",
+        ),
+        current_user=admin,
+    )
+    assert created["user"]["id"] == "EMP010"
+    assert "Finance" in created["teams"]
+    assert balances.find_one({"employeeId": "EMP010", "year": main.get_current_year()}) is not None
+
+    # Cannot delete team while an active user belongs to it
+    with pytest.raises(HTTPException) as ctx:
+        main.delete_team("Finance", current_user=admin)
+    assert ctx.value.status_code == 400
+
+    # Promote and move user to HR, then delete empty Finance team
+    updated = main.update_admin_user(
+        "EMP010",
+        main.AdminUserUpdateRequest(role="manager", team="HR", isActive=False),
+        current_user=admin,
+    )
+    assert updated["user"]["role"] == "manager"
+    assert updated["user"]["isActive"] is False
+
+    deleted_team = main.delete_team("Finance", current_user=admin)
+    assert "Finance" not in deleted_team["teams"]
+
+    # Admin cannot deactivate or demote themselves
+    with pytest.raises(HTTPException):
+        main.update_admin_user(
+            "ADM001",
+            main.AdminUserUpdateRequest(isActive=False),
+            current_user=admin,
         )
-        self.assertEqual(created["user"]["id"], "EMP010")
-        self.assertIn("Finance", created["teams"])
-        self.assertIsNotNone(
-            self.balances.find_one({"employeeId": "EMP010", "year": main.get_current_year()})
+    with pytest.raises(HTTPException):
+        main.update_admin_user(
+            "ADM001",
+            main.AdminUserUpdateRequest(role="employee"),
+            current_user=admin,
         )
 
-        # Cannot delete team while an active user belongs to it
-        with self.assertRaises(HTTPException) as ctx:
-            main.delete_team("Finance", current_user=self.admin)
-        self.assertEqual(ctx.exception.status_code, 400)
 
-        # Promote and move user to HR, then delete empty Finance team
-        updated = main.update_admin_user(
-            "EMP010",
-            main.AdminUserUpdateRequest(role="manager", team="HR", isActive=False),
-            current_user=self.admin,
-        )
-        self.assertEqual(updated["user"]["role"], "manager")
-        self.assertFalse(updated["user"]["isActive"])
+def test_notices_and_audit_logs(admin_env):
+    admin = admin_env["admin"]
 
-        deleted_team = main.delete_team("Finance", current_user=self.admin)
-        self.assertNotIn("Finance", deleted_team["teams"])
+    n1 = main.create_notice(
+        main.NoticeCreateRequest(title="Holiday Notice", message="Office closed", isActive=True),
+        current_user=admin,
+    )["notice"]
+    n2 = main.create_notice(
+        main.NoticeCreateRequest(title="Draft Notice", message="Hidden", isActive=False),
+        current_user=admin,
+    )["notice"]
 
-        # Admin cannot deactivate or demote themselves
-        with self.assertRaises(HTTPException):
-            main.update_admin_user(
-                "ADM001",
-                main.AdminUserUpdateRequest(isActive=False),
-                current_user=self.admin,
-            )
-        with self.assertRaises(HTTPException):
-            main.update_admin_user(
-                "ADM001",
-                main.AdminUserUpdateRequest(role="employee"),
-                current_user=self.admin,
-            )
+    active_list = main.list_active_notices(current_user=admin)["notices"]
+    assert len(active_list) == 1
+    assert active_list[0]["noticeId"] == n1["noticeId"]
 
-    def test_notices_and_audit_logs(self):
-        n1 = main.create_notice(
-            main.NoticeCreateRequest(title="Holiday Notice", message="Office closed", isActive=True),
-            current_user=self.admin,
-        )["notice"]
-        n2 = main.create_notice(
-            main.NoticeCreateRequest(title="Draft Notice", message="Hidden", isActive=False),
-            current_user=self.admin,
-        )["notice"]
+    main.update_notice_status(
+        n2["noticeId"], main.NoticeUpdateRequest(isActive=True), current_user=admin
+    )
+    assert len(main.list_active_notices(current_user=admin)["notices"]) == 2
 
-        active_list = main.list_active_notices(current_user=self.admin)["notices"]
-        self.assertEqual(len(active_list), 1)
-        self.assertEqual(active_list[0]["noticeId"], n1["noticeId"])
+    main.delete_notice(n1["noticeId"], current_user=admin)
+    assert len(main.list_all_notices(current_user=admin)["notices"]) == 1
 
-        main.update_notice_status(
-            n2["noticeId"], main.NoticeUpdateRequest(isActive=True), current_user=self.admin
-        )
-        self.assertEqual(len(main.list_active_notices(current_user=self.admin)["notices"]), 2)
-
-        main.delete_notice(n1["noticeId"], current_user=self.admin)
-        self.assertEqual(len(main.list_all_notices(current_user=self.admin)["notices"]), 1)
-
-        logs_res = main.get_audit_logs(action="CREATE_NOTICE", actorId="ALL", limit=50, current_user=self.admin)
-        self.assertEqual(len(logs_res["logs"]), 2)
-        self.assertIn("CREATE_NOTICE", logs_res["actions"])
-        self.assertIn("ADM001", logs_res["actors"])
-
-
-if __name__ == "__main__":
-    unittest.main()
+    logs_res = main.get_audit_logs(action="CREATE_NOTICE", actorId="ALL", limit=50, current_user=admin)
+    assert len(logs_res["logs"]) == 2
+    assert "CREATE_NOTICE" in logs_res["actions"]
+    assert "ADM001" in logs_res["actors"]

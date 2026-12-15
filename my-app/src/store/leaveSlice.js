@@ -28,7 +28,7 @@ export const loginUser = createAsyncThunk(
                 method: "POST",
                 body: JSON.stringify({ email, password }),
             });
-            localStorage.setItem(TOKEN_KEY, data.token);
+            sessionStorage.setItem(TOKEN_KEY, data.token);
             return data;
         }
         catch (err) {
@@ -48,7 +48,7 @@ export const fetchCurrentUser = createAsyncThunk(
             return data.user;
         }
         catch (err) {
-            localStorage.removeItem(TOKEN_KEY);
+            sessionStorage.removeItem(TOKEN_KEY);
             return rejectWithValue(err.message || "Session expired");
         }
     }
@@ -888,9 +888,9 @@ export const fetchDashboardSummary = createAsyncThunk(
 
 
 const initialState = {
-    token: localStorage.getItem(TOKEN_KEY) || null,
+    token: sessionStorage.getItem(TOKEN_KEY) || null,
     currentUser: null,
-    sessionChecking: Boolean(localStorage.getItem(TOKEN_KEY)),
+    sessionChecking: Boolean(sessionStorage.getItem(TOKEN_KEY)),
     approvalEmployees: [],
     approvalLeaves: [],
     authLoading: false,
@@ -967,7 +967,7 @@ const leaveSlice = createSlice({
     initialState,
     reducers: {
         logout: (state) => {
-            localStorage.removeItem(TOKEN_KEY);
+            sessionStorage.removeItem(TOKEN_KEY);
             state.token = null;
             state.currentUser = null;
             state.sessionChecking = false;

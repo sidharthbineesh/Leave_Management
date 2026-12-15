@@ -38,7 +38,7 @@ function readFileAsBase64(file) {
     });
 }
 
-function NoticeManagement() {
+function NoticeManagement({ initialMode = "list", onModeHandled }) {
     const dispatch = useDispatch();
     const {
         currentUser,
@@ -54,6 +54,7 @@ function NoticeManagement() {
 
     const isAdmin = currentUser?.role === "admin";
 
+    const [viewMode, setViewMode] = useState(initialMode);
     const [editingId, setEditingId] = useState(null);
     const [title, setTitle] = useState("");
     const [message, setMessage] = useState("");
@@ -79,6 +80,13 @@ function NoticeManagement() {
             dispatch(fetchNoticeSettings());
         }
     }, [dispatch, isAdmin]);
+
+    useEffect(() => {
+        if (initialMode === "form") {
+            setViewMode("form");
+            if (onModeHandled) onModeHandled();
+        }
+    }, [initialMode, onModeHandled]);
 
     const resetForm = () => {
         setEditingId(null);
@@ -112,6 +120,7 @@ function NoticeManagement() {
         setRemoveAttachmentIds([]);
         setStatusMsg("");
         setLocalError("");
+        setViewMode("form");
     };
 
     const handleTeamToggle = (teamName) => {
@@ -156,6 +165,7 @@ function NoticeManagement() {
             if (!res.error) {
                 setStatusMsg("Notice updated.");
                 resetForm();
+                setViewMode("list");
                 dispatch(fetchManageNotices());
             }
         } else {
@@ -163,6 +173,7 @@ function NoticeManagement() {
             if (!res.error) {
                 setStatusMsg(isPublished ? "Notice published." : "Notice saved as draft.");
                 resetForm();
+                setViewMode("list");
                 dispatch(fetchManageNotices());
             }
         }
@@ -197,18 +208,49 @@ function NoticeManagement() {
 
     return (
         <section className="admin-section">
-            <h2>
-                {isAdmin
-                    ? `Centralized Notice Management (${adminNotices.length})`
-                    : `My Notice Management (${adminNotices.length})`}
-            </h2>
+            <div className="section-header-row">
+                <h2>
+                    {viewMode === "form"
+                        ? editingId
+                            ? "Edit Notice"
+                            : "Create New Notice"
+                        : isAdmin
+                            ? `All Notices (${adminNotices.length})`
+                            : `My Notices (${adminNotices.length})`}
+                </h2>
+                {viewMode === "list" ? (
+                    <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => {
+                            resetForm();
+                            setStatusMsg("");
+                            setLocalError("");
+                            setViewMode("form");
+                        }}
+                    >
+                        + Create Notice
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                            resetForm();
+                            setViewMode("list");
+                        }}
+                    >
+                        ← Back to All Notices
+                    </button>
+                )}
+            </div>
 
             {(noticesError || localError) && (
                 <p className="error-message">{localError || noticesError}</p>
             )}
             {statusMsg && <p className="success-message">{statusMsg}</p>}
 
-            {isAdmin && (
+            {viewMode === "list" && isAdmin && (
                 <div className="notice-settings-box">
                     <strong>Email Notification Settings</strong>
                     <div className="notice-settings-controls">
@@ -235,6 +277,7 @@ function NoticeManagement() {
                 </div>
             )}
 
+            {viewMode === "form" && (
             <form className="policy-form notice-manage-form" onSubmit={handleSubmit}>
                 <div className="form-row-2">
                     <div className="form-group">
@@ -431,19 +474,21 @@ function NoticeManagement() {
                     >
                         {editingId ? "Save Changes" : isPublished ? "Publish Notice" : "Save Draft"}
                     </button>
-                    {editingId && (
-                        <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={resetForm}
-                        >
-                            Cancel Edit
-                        </button>
-                    )}
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                            resetForm();
+                            setViewMode("list");
+                        }}
+                    >
+                        Cancel
+                    </button>
                 </div>
             </form>
+            )}
 
-            {adminNotices.length === 0 ? (
+            {viewMode === "list" && (adminNotices.length === 0 ? (
                 <p className="empty-history">No notices created yet.</p>
             ) : (
                 <ul className="compact-list">
@@ -520,7 +565,7 @@ function NoticeManagement() {
                         );
                     })}
                 </ul>
-            )}
+            ))}
 
             {readsModalOpen && noticeReadStats && (
                 <div className="modal-backdrop" onClick={() => setReadsModalOpen(false)}>

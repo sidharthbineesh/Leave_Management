@@ -1,7 +1,7 @@
-import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
+import pytest
 from fastapi import HTTPException
 import main
 
@@ -121,220 +121,221 @@ class FakeCollection:
         return seen
 
 
-class AnnualResetTests(unittest.TestCase):
-    def setUp(self):
-        self.users = FakeCollection(
-            [
-                {
-                    "empId": "ADM001",
-                    "name": "HR Admin",
-                    "email": "admin@company.com",
-                    "role": "admin",
-                    "team": "HR",
-                    "isActive": True,
-                },
-                {
-                    "empId": "EMP001",
-                    "name": "John Doe",
-                    "email": "john.doe@company.com",
-                    "role": "employee",
-                    "team": "Operations",
-                    "isActive": True,
-                },
-            ]
-        )
-        self.balances = FakeCollection(
-            [
-                {
-                    "employeeId": "ADM001",
-                    "year": 2026,
-                    "casualEntitlement": 12,
-                    "casualApproved": 0,
-                    "casualPending": 0,
-                    "casualExpired": 0,
-                    "sickEntitlement": 6,
-                    "sickApproved": 0,
-                    "sickPending": 0,
-                    "sickExpired": 0,
-                    "otherEntitlement": 5,
-                    "otherApproved": 0,
-                    "otherPending": 0,
-                    "otherExpired": 0,
-                    "isClosed": False,
-                },
-                {
-                    "employeeId": "EMP001",
-                    "year": 2026,
-                    "casualEntitlement": 12,
-                    "casualApproved": 8,
-                    "casualPending": 2,
-                    "casualExpired": 0,
-                    "sickEntitlement": 6,
-                    "sickApproved": 3,
-                    "sickPending": 0,
-                    "sickExpired": 0,
-                    "otherEntitlement": 5,
-                    "otherApproved": 1,
-                    "otherPending": 0,
-                    "otherExpired": 0,
-                    "isClosed": False,
-                },
-            ]
-        )
-        self.leaves = FakeCollection(
-            [
-                {
-                    "leaveId": "LV-2026-APP",
-                    "year": 2026,
-                    "employeeId": "EMP001",
-                    "employeeName": "John Doe",
-                    "employeeEmail": "john.doe@company.com",
-                    "leaveType": "Casual Leave",
-                    "startDate": "2026-05-04",
-                    "endDate": "2026-05-13",
-                    "days": 8,
-                    "reason": "Annual break",
-                    "status": "Approved",
-                    "createdAt": "2026-05-01T09:00:00+00:00",
-                },
-                {
-                    "leaveId": "LV-2026-PEN",
-                    "year": 2026,
-                    "employeeId": "EMP001",
-                    "employeeName": "John Doe",
-                    "employeeEmail": "john.doe@company.com",
-                    "leaveType": "Casual Leave",
-                    "startDate": "2026-12-29",
-                    "endDate": "2026-12-30",
-                    "days": 2,
-                    "reason": "Pending year-end leave",
-                    "status": "Pending",
-                    "createdAt": "2026-12-20T09:00:00+00:00",
-                },
-            ]
-        )
-        self.policies = FakeCollection(
-            [
-                {
-                    "configId": "default",
-                    "defaultCasualEntitlement": 12,
-                    "defaultSickEntitlement": 6,
-                    "defaultOtherEntitlement": 5,
-                    "otherCategories": [{"name": "Study / Exam", "isActive": True}],
-                }
-            ]
-        )
-        self.resets = FakeCollection()
-        self.audit = FakeCollection()
-        self.schedules = FakeCollection()
-
-        self.patchers = [
-            patch.object(main, "users_collection", self.users),
-            patch.object(main, "balances_collection", self.balances),
-            patch.object(main, "leaves_collection", self.leaves),
-            patch.object(main, "policies_collection", self.policies),
-            patch.object(main, "resets_collection", self.resets),
-            patch.object(main, "audit_collection", self.audit),
-            patch("calendar_utils.schedules_collection", self.schedules),
-        ]
-        for p in self.patchers:
-            p.start()
-
-    def tearDown(self):
-        for p in self.patchers:
-            p.stop()
-
-    def test_annual_reset_closes_prior_year_expires_unused_and_is_idempotent(self):
-        first = main.run_annual_reset(2027, actor_id="ADM001")
-        self.assertEqual(first["closedBalancesCount"], 2)
-        self.assertEqual(first["cancelledPendingCount"], 1)
-        self.assertEqual(first["createdAllocationsCount"], 2)
-
-        bal_2026 = self.balances.find_one({"employeeId": "EMP001", "year": 2026})
-        self.assertTrue(bal_2026["isClosed"])
-        self.assertEqual(bal_2026["casualApproved"], 8)
-        self.assertEqual(bal_2026["casualPending"], 0)
-        self.assertEqual(bal_2026["casualExpired"], 4)
-        self.assertEqual(bal_2026["sickApproved"], 3)
-        self.assertEqual(bal_2026["sickExpired"], 3)
-        self.assertEqual(bal_2026["otherApproved"], 1)
-        self.assertEqual(bal_2026["otherExpired"], 4)
-
-        stale_leave = self.leaves.find_one({"leaveId": "LV-2026-PEN"})
-        self.assertEqual(stale_leave["status"], "Cancelled")
-
-        # Historical approved leave record must be retained permanently
-        self.assertIsNotNone(self.leaves.find_one({"leaveId": "LV-2026-APP"}))
-
-        bal_2027 = self.balances.find_one({"employeeId": "EMP001", "year": 2027})
-        self.assertFalse(bal_2027["isClosed"])
-        self.assertEqual(bal_2027["casualEntitlement"], 12)
-        self.assertEqual(bal_2027["casualApproved"], 0)
-        self.assertEqual(bal_2027["sickEntitlement"], 6)
-        self.assertEqual(bal_2027["otherEntitlement"], 5)
-
-        # Simulate 2027 usage, then re-run reset for 2027 to verify idempotency
-        self.balances.update_one(
-            {"employeeId": "EMP001", "year": 2027}, {"$inc": {"casualApproved": 2}}
-        )
-        second = main.run_annual_reset(2027, actor_id="ADM001")
-        self.assertEqual(second["closedBalancesCount"], 0)
-        self.assertEqual(second["cancelledPendingCount"], 0)
-        self.assertEqual(second["createdAllocationsCount"], 0)
-        self.assertEqual(second["existingAllocationsCount"], 2)
-
-        bal_2027_after = self.balances.find_one({"employeeId": "EMP001", "year": 2027})
-        self.assertEqual(bal_2027_after["casualApproved"], 2)
-        self.assertEqual(
-            len(list(self.balances.find({"employeeId": "EMP001", "year": 2027}))), 1
-        )
-
-    def test_yearly_report_and_closed_year_mutation_guard(self):
-        main.run_annual_reset(2027, actor_id="SYSTEM")
-        admin_user = self.users.find_one({"empId": "ADM001"})
-        emp_user = self.users.find_one({"empId": "EMP001"})
-
-        with patch.object(main, "get_current_year", return_value=2027):
-            main._last_reset_year = 2027
-            report = main.get_yearly_report(year=2026, current_user=admin_user)
-
-        self.assertEqual(report["year"], 2026)
-        self.assertTrue(report["isClosed"])
-        self.assertIn(2026, report["availableYears"])
-        self.assertIn(2027, report["availableYears"])
-        self.assertEqual(report["totals"]["cancelledCount"], 1)
-        self.assertEqual(report["totals"]["cancelledDays"], 2)
-
-        # Add a synthetic pending leave in closed 2026 to verify guards refuse modification
-        self.leaves.insert_one(
+@pytest.fixture
+def reset_env(monkeypatch):
+    users = FakeCollection(
+        [
             {
-                "leaveId": "LV-2026-STALE",
+                "empId": "ADM001",
+                "name": "HR Admin",
+                "email": "admin@company.com",
+                "role": "admin",
+                "team": "HR",
+                "isActive": True,
+            },
+            {
+                "empId": "EMP001",
+                "name": "John Doe",
+                "email": "john.doe@company.com",
+                "role": "employee",
+                "team": "Operations",
+                "isActive": True,
+            },
+        ]
+    )
+    balances = FakeCollection(
+        [
+            {
+                "employeeId": "ADM001",
+                "year": 2026,
+                "casualEntitlement": 12,
+                "casualApproved": 0,
+                "casualPending": 0,
+                "casualExpired": 0,
+                "sickEntitlement": 6,
+                "sickApproved": 0,
+                "sickPending": 0,
+                "sickExpired": 0,
+                "otherEntitlement": 5,
+                "otherApproved": 0,
+                "otherPending": 0,
+                "otherExpired": 0,
+                "isClosed": False,
+            },
+            {
+                "employeeId": "EMP001",
+                "year": 2026,
+                "casualEntitlement": 12,
+                "casualApproved": 8,
+                "casualPending": 2,
+                "casualExpired": 0,
+                "sickEntitlement": 6,
+                "sickApproved": 3,
+                "sickPending": 0,
+                "sickExpired": 0,
+                "otherEntitlement": 5,
+                "otherApproved": 1,
+                "otherPending": 0,
+                "otherExpired": 0,
+                "isClosed": False,
+            },
+        ]
+    )
+    leaves = FakeCollection(
+        [
+            {
+                "leaveId": "LV-2026-APP",
                 "year": 2026,
                 "employeeId": "EMP001",
                 "employeeName": "John Doe",
                 "employeeEmail": "john.doe@company.com",
                 "leaveType": "Casual Leave",
-                "startDate": "2026-12-31",
-                "endDate": "2026-12-31",
-                "days": 1,
-                "reason": "Test",
+                "startDate": "2026-05-04",
+                "endDate": "2026-05-13",
+                "days": 8,
+                "reason": "Annual break",
+                "status": "Approved",
+                "createdAt": "2026-05-01T09:00:00+00:00",
+            },
+            {
+                "leaveId": "LV-2026-PEN",
+                "year": 2026,
+                "employeeId": "EMP001",
+                "employeeName": "John Doe",
+                "employeeEmail": "john.doe@company.com",
+                "leaveType": "Casual Leave",
+                "startDate": "2026-12-29",
+                "endDate": "2026-12-30",
+                "days": 2,
+                "reason": "Pending year-end leave",
                 "status": "Pending",
+                "createdAt": "2026-12-20T09:00:00+00:00",
+            },
+        ]
+    )
+    policies = FakeCollection(
+        [
+            {
+                "configId": "default",
+                "defaultCasualEntitlement": 12,
+                "defaultSickEntitlement": 6,
+                "defaultOtherEntitlement": 5,
+                "otherCategories": [{"name": "Study / Exam", "isActive": True}],
             }
-        )
-        with patch.object(main, "get_current_year", return_value=2027):
-            main._last_reset_year = 2027
-            with self.assertRaises(HTTPException) as ctx_cancel:
-                main.cancel_pending_leave("LV-2026-STALE", current_user=emp_user)
-            self.assertEqual(ctx_cancel.exception.status_code, 400)
+        ]
+    )
+    resets = FakeCollection()
+    audit = FakeCollection()
+    schedules = FakeCollection()
 
-            with self.assertRaises(HTTPException) as ctx_review:
-                main.review_leave(
-                    "LV-2026-STALE",
-                    main.ReviewLeaveRequest(decision="Approved", comment=""),
-                    current_user=admin_user,
-                )
-            self.assertEqual(ctx_review.exception.status_code, 400)
+    monkeypatch.setattr(main, "users_collection", users)
+    monkeypatch.setattr(main, "balances_collection", balances)
+    monkeypatch.setattr(main, "leaves_collection", leaves)
+    monkeypatch.setattr(main, "policies_collection", policies)
+    monkeypatch.setattr(main, "resets_collection", resets)
+    monkeypatch.setattr(main, "audit_collection", audit)
+    monkeypatch.setattr("calendar_utils.schedules_collection", schedules)
+
+    return {
+        "users": users,
+        "balances": balances,
+        "leaves": leaves,
+        "policies": policies,
+        "resets": resets,
+        "audit": audit,
+        "schedules": schedules,
+    }
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_annual_reset_closes_prior_year_expires_unused_and_is_idempotent(reset_env):
+    balances = reset_env["balances"]
+    leaves = reset_env["leaves"]
+
+    first = main.run_annual_reset(2027, actor_id="ADM001")
+    assert first["closedBalancesCount"] == 2
+    assert first["cancelledPendingCount"] == 1
+    assert first["createdAllocationsCount"] == 2
+
+    bal_2026 = balances.find_one({"employeeId": "EMP001", "year": 2026})
+    assert bal_2026["isClosed"] is True
+    assert bal_2026["casualApproved"] == 8
+    assert bal_2026["casualPending"] == 0
+    assert bal_2026["casualExpired"] == 4
+    assert bal_2026["sickApproved"] == 3
+    assert bal_2026["sickExpired"] == 3
+    assert bal_2026["otherApproved"] == 1
+    assert bal_2026["otherExpired"] == 4
+
+    stale_leave = leaves.find_one({"leaveId": "LV-2026-PEN"})
+    assert stale_leave["status"] == "Cancelled"
+    assert leaves.find_one({"leaveId": "LV-2026-APP"}) is not None
+
+    bal_2027 = balances.find_one({"employeeId": "EMP001", "year": 2027})
+    assert bal_2027["isClosed"] is False
+    assert bal_2027["casualEntitlement"] == 12
+    assert bal_2027["casualApproved"] == 0
+    assert bal_2027["sickEntitlement"] == 6
+    assert bal_2027["otherEntitlement"] == 5
+
+    # Simulate 2027 usage, then re-run reset for 2027 to verify idempotency
+    balances.update_one(
+        {"employeeId": "EMP001", "year": 2027}, {"$inc": {"casualApproved": 2}}
+    )
+    second = main.run_annual_reset(2027, actor_id="ADM001")
+    assert second["closedBalancesCount"] == 0
+    assert second["cancelledPendingCount"] == 0
+    assert second["createdAllocationsCount"] == 0
+    assert second["existingAllocationsCount"] == 2
+
+    bal_2027_after = balances.find_one({"employeeId": "EMP001", "year": 2027})
+    assert bal_2027_after["casualApproved"] == 2
+    assert len(list(balances.find({"employeeId": "EMP001", "year": 2027}))) == 1
+
+
+def test_yearly_report_and_closed_year_mutation_guard(reset_env):
+    users = reset_env["users"]
+    leaves = reset_env["leaves"]
+
+    main.run_annual_reset(2027, actor_id="SYSTEM")
+    admin_user = users.find_one({"empId": "ADM001"})
+    emp_user = users.find_one({"empId": "EMP001"})
+
+    with patch.object(main, "get_current_year", return_value=2027):
+        main._last_reset_year = 2027
+        report = main.get_yearly_report(year=2026, current_user=admin_user)
+
+    assert report["year"] == 2026
+    assert report["isClosed"] is True
+    assert 2026 in report["availableYears"]
+    assert 2027 in report["availableYears"]
+    assert report["totals"]["cancelledCount"] == 1
+    assert report["totals"]["cancelledDays"] == 2
+
+    leaves.insert_one(
+        {
+            "leaveId": "LV-2026-STALE",
+            "year": 2026,
+            "employeeId": "EMP001",
+            "employeeName": "John Doe",
+            "employeeEmail": "john.doe@company.com",
+            "leaveType": "Casual Leave",
+            "startDate": "2026-12-31",
+            "endDate": "2026-12-31",
+            "days": 1,
+            "reason": "Test",
+            "status": "Pending",
+        }
+    )
+    with patch.object(main, "get_current_year", return_value=2027):
+        main._last_reset_year = 2027
+        with pytest.raises(HTTPException) as ctx_cancel:
+            main.cancel_pending_leave("LV-2026-STALE", current_user=emp_user)
+        assert ctx_cancel.value.status_code == 400
+
+        with pytest.raises(HTTPException) as ctx_review:
+            main.review_leave(
+                "LV-2026-STALE",
+                main.ReviewLeaveRequest(decision="Approved", comment=""),
+                current_user=admin_user,
+            )
+        assert ctx_review.value.status_code == 400

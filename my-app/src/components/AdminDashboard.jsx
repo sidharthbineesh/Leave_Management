@@ -31,7 +31,13 @@ function getLeaveBadgeClass(leaveType) {
     return "type-badge badge-casual";
 }
 
-function AdminDashboard() {
+function AdminDashboard({
+    section = "overview",
+    noticeInitialMode = "list",
+    teamInitialMode = "list",
+    onNavigate,
+    onConsumeModes,
+}) {
     const dispatch = useDispatch();
     const {
         currentUser,
@@ -412,10 +418,10 @@ function AdminDashboard() {
     };
 
     const effectiveAdminTab = isAdmin
-        ? adminTab
-        : ["notices", "teams"].includes(adminTab)
-            ? adminTab
-            : "approvals";
+        ? section
+        : ["overview", "approvals", "balances", "teams", "notice-board", "manage-notices"].includes(section)
+            ? section
+            : "overview";
 
     return (
         <div className="dashboard-page">
@@ -437,10 +443,10 @@ function AdminDashboard() {
                         onClick={() => {
                             dispatch(fetchApprovalsOverview());
                             dispatch(fetchPolicy());
+                            dispatch(fetchDashboardSummary());
                             if (isAdmin) {
                                 dispatch(fetchYearlyReport(reportYear || currentUser.year));
                                 dispatch(fetchAdminUsers());
-                                dispatch(fetchAdminNotices());
                                 dispatch(
                                     fetchAuditLogs({
                                         action: auditActionFilter,
@@ -462,112 +468,44 @@ function AdminDashboard() {
                 </div>
             </header>
 
-            {isAdmin ? (
-                <div className="admin-subtabs">
-                    <button
-                        type="button"
-                        className={
-                            effectiveAdminTab === "approvals" ? "subtab-btn active" : "subtab-btn"
-                        }
-                        onClick={() => setAdminTab("approvals")}
-                    >
-                        Approvals &amp; Balances ({pendingLeaves.length})
-                    </button>
-                    <button
-                        type="button"
-                        className={
-                            effectiveAdminTab === "users" ? "subtab-btn active" : "subtab-btn"
-                        }
-                        onClick={() => setAdminTab("users")}
-                    >
-                        Employees &amp; Teams ({adminUsers.length})
-                    </button>
-                    <button
-                        type="button"
-                        className={
-                            effectiveAdminTab === "policies" ? "subtab-btn active" : "subtab-btn"
-                        }
-                        onClick={() => setAdminTab("policies")}
-                    >
-                        Policies &amp; Annual Reset
-                    </button>
-                    <button
-                        type="button"
-                        className={
-                            effectiveAdminTab === "teams" ? "subtab-btn active" : "subtab-btn"
-                        }
-                        onClick={() => setAdminTab("teams")}
-                    >
-                        Team &amp; Project Management
-                    </button>
-                    <button
-                        type="button"
-                        className={
-                            effectiveAdminTab === "notices" ? "subtab-btn active" : "subtab-btn"
-                        }
-                        onClick={() => {
-                            setAdminTab("notices");
-                            dispatch(
-                                fetchAuditLogs({
-                                    action: auditActionFilter,
-                                    actorId: auditActorFilter,
-                                })
-                            );
-                        }}
-                    >
-                        Notices &amp; Audit Log
-                    </button>
-                </div>
-            ) : (
-                <div className="admin-subtabs">
-                    <button
-                        type="button"
-                        className={
-                            effectiveAdminTab === "approvals" ? "subtab-btn active" : "subtab-btn"
-                        }
-                        onClick={() => setAdminTab("approvals")}
-                    >
-                        Approvals &amp; Balances ({pendingLeaves.length})
-                    </button>
-                    <button
-                        type="button"
-                        className={
-                            effectiveAdminTab === "teams" ? "subtab-btn active" : "subtab-btn"
-                        }
-                        onClick={() => setAdminTab("teams")}
-                    >
-                        Team &amp; Project Management
-                    </button>
-                    <button
-                        type="button"
-                        className={
-                            effectiveAdminTab === "notices" ? "subtab-btn active" : "subtab-btn"
-                        }
-                        onClick={() => setAdminTab("notices")}
-                    >
-                        Notice Board &amp; Management
-                    </button>
-                </div>
-            )}
-
-            {dashboardSummary && effectiveAdminTab === "approvals" && (
+            <div className="admin-vscode-main">
+            {dashboardSummary && effectiveAdminTab === "overview" && (
                 <section className="admin-section">
                     <div className="section-header-row">
                         <h2>{isAdmin ? "Organization Overview" : "Manager Overview"}</h2>
                         <div className="review-actions">
                             <button
                                 type="button"
-                                className="btn-secondary btn-xs"
-                                onClick={() => setAdminTab("notices")}
+                                className="btn-primary btn-xs"
+                                onClick={() =>
+                                    onNavigate
+                                        ? onNavigate("admin-manage-notices", { noticeMode: "form" })
+                                        : setAdminTab("manage-notices")
+                                }
                             >
-                                Create Notice
+                                + Create Notice
                             </button>
                             <button
                                 type="button"
                                 className="btn-secondary btn-xs"
-                                onClick={() => setAdminTab("teams")}
+                                onClick={() =>
+                                    onNavigate
+                                        ? onNavigate("admin-teams", { teamMode: "form" })
+                                        : setAdminTab("teams")
+                                }
                             >
-                                Manage Teams
+                                + Create Team
+                            </button>
+                            <button
+                                type="button"
+                                className="btn-secondary btn-xs"
+                                onClick={() =>
+                                    onNavigate
+                                        ? onNavigate("admin-approvals")
+                                        : setAdminTab("approvals")
+                                }
+                            >
+                                Pending Approvals ({pendingLeaves.length})
                             </button>
                         </div>
                     </div>
@@ -598,6 +536,93 @@ function AdminDashboard() {
                             <span className="card-meta">
                                 {dashboardSummary.importantUrgentNoticesCount} Important/Urgent · {dashboardSummary.totalNoticeReads} reads
                             </span>
+                        </div>
+                    </div>
+
+                    <div className="overview-widgets-grid">
+                        <div className="overview-widget-box">
+                            <h3>Team Distribution ({(dashboardSummary.teamDistribution || []).length})</h3>
+                            <p className="card-meta">Active members &amp; upcoming leaves per team</p>
+                            {(dashboardSummary.teamDistribution || []).length === 0 ? (
+                                <p className="card-meta">No active teams configured.</p>
+                            ) : (
+                                <ul className="compact-list">
+                                    {dashboardSummary.teamDistribution.map((td) => (
+                                        <li key={td.teamId} className="compact-item">
+                                            <span>
+                                                <strong>{td.name}</strong>
+                                                {td.projectName && td.projectName !== td.name
+                                                    ? ` (${td.projectName})`
+                                                    : ""}
+                                            </span>
+                                            <span className="card-meta">
+                                                {td.memberCount} members · {td.upcomingLeaves} upcoming
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
+
+                        <div className="overview-widget-box">
+                            <h3>
+                                On Leave Today ({(dashboardSummary.onLeaveToday || []).length}) &amp; Upcoming
+                            </h3>
+                            {(dashboardSummary.onLeaveToday || []).length === 0 &&
+                            (dashboardSummary.upcomingTeamLeaves || []).length === 0 ? (
+                                <p className="card-meta">No active or upcoming approved leaves.</p>
+                            ) : (
+                                <ul className="compact-list">
+                                    {(dashboardSummary.onLeaveToday || []).map((lv) => (
+                                        <li key={`today-${lv.id || lv.leaveId}`} className="compact-item">
+                                            <span>
+                                                <strong>{lv.employeeName}</strong>{" "}
+                                                <span className="status-badge status-approved">Today</span>
+                                            </span>
+                                            <span className="card-meta">
+                                                {lv.leaveType} · {lv.startDate} → {lv.endDate}
+                                            </span>
+                                        </li>
+                                    ))}
+                                    {(dashboardSummary.upcomingTeamLeaves || []).slice(0, 5).map((lv) => (
+                                        <li key={`up-${lv.id || lv.leaveId}`} className="compact-item">
+                                            <span>
+                                                <strong>{lv.employeeName}</strong>
+                                            </span>
+                                            <span className="card-meta">
+                                                {lv.leaveType} · {lv.startDate} ({lv.days ?? lv.totalDays}d)
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
+
+                        <div className="overview-widget-box">
+                            <h3>Recent Notices &amp; Read Stats</h3>
+                            {(dashboardSummary.recentNotices || []).length === 0 ? (
+                                <p className="card-meta">No active published notices.</p>
+                            ) : (
+                                <ul className="compact-list">
+                                    {dashboardSummary.recentNotices.map((rn) => (
+                                        <li key={rn.noticeId} className="compact-item">
+                                            <span>
+                                                <strong>{rn.title}</strong>{" "}
+                                                <span
+                                                    className={`type-badge priority-pill-${(
+                                                        rn.priority || "normal"
+                                                    ).toLowerCase()}`}
+                                                >
+                                                    {rn.priority}
+                                                </span>
+                                            </span>
+                                            <span className="card-meta">
+                                                {rn.readCount} / {rn.targetedCount} read
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
                         </div>
                     </div>
                 </section>
@@ -859,7 +884,10 @@ function AdminDashboard() {
                     </ul>
                 )}
             </section>
+            </>
+            )}
 
+            {effectiveAdminTab === "balances" && (
             <section className="admin-section">
                 <h2>Employee Leave Balances ({currentUser.year})</h2>
                 {quotaMessage && <p className="success-message">{quotaMessage}</p>}
@@ -957,7 +985,6 @@ function AdminDashboard() {
                     </table>
                 </div>
             </section>
-            </>
             )}
 
             {isAdmin && effectiveAdminTab === "policies" && (
@@ -1687,14 +1714,23 @@ function AdminDashboard() {
                 </>
             )}
 
-            {effectiveAdminTab === "teams" && <TeamManagement />}
+            {effectiveAdminTab === "teams" && (
+                <TeamManagement
+                    initialMode={teamInitialMode}
+                    onModeHandled={onConsumeModes}
+                />
+            )}
 
-            {effectiveAdminTab === "notices" && (
-                <>
-                    <NoticeBoard />
-                    <NoticeManagement />
+            {effectiveAdminTab === "notice-board" && <NoticeBoard />}
 
-                    {isAdmin && (
+            {effectiveAdminTab === "manage-notices" && (
+                <NoticeManagement
+                    initialMode={noticeInitialMode}
+                    onModeHandled={onConsumeModes}
+                />
+            )}
+
+            {isAdmin && effectiveAdminTab === "audit" && (
                     <section className="admin-section">
                         <div className="section-header-row">
                             <h2>Audit Log Viewer ({auditLogs.length})</h2>
@@ -1757,6 +1793,7 @@ function AdminDashboard() {
                                             <th>Action</th>
                                             <th>Target</th>
                                             <th>Details</th>
+                                            <th>Changes (Previous → New)</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -1773,6 +1810,30 @@ function AdminDashboard() {
                                                 </td>
                                                 <td>{log.targetId}</td>
                                                 <td className="audit-details">{log.details}</td>
+                                                <td className="audit-diff-cell">
+                                                    {log.previousValue !== undefined || log.newValue !== undefined ? (
+                                                        <div className="audit-diff-stack">
+                                                            {log.previousValue !== undefined && (
+                                                                <span className="audit-prev">
+                                                                    <strong>Prev:</strong>{" "}
+                                                                    {typeof log.previousValue === "object"
+                                                                        ? JSON.stringify(log.previousValue)
+                                                                        : String(log.previousValue)}
+                                                                </span>
+                                                            )}
+                                                            {log.newValue !== undefined && (
+                                                                <span className="audit-next">
+                                                                    <strong>New:</strong>{" "}
+                                                                    {typeof log.newValue === "object"
+                                                                        ? JSON.stringify(log.newValue)
+                                                                        : String(log.newValue)}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    ) : (
+                                                        <span className="card-meta">—</span>
+                                                    )}
+                                                </td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -1780,9 +1841,8 @@ function AdminDashboard() {
                             </div>
                         )}
                     </section>
-                    )}
-                </>
             )}
+            </div>
         </div>
     );
 }

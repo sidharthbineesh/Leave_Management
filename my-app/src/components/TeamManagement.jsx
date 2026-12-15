@@ -14,7 +14,7 @@ import {
     updateManagedTeamStatus,
 } from "../store/leaveSlice";
 
-function TeamManagement() {
+function TeamManagement({ initialMode = "list", onModeHandled }) {
     const dispatch = useDispatch();
     const {
         currentUser,
@@ -28,6 +28,7 @@ function TeamManagement() {
 
     const isAdmin = currentUser?.role === "admin";
 
+    const [viewMode, setViewMode] = useState(initialMode);
     const [statusFilter, setStatusFilter] = useState("ALL");
     const [editingTeamId, setEditingTeamId] = useState(null);
     const [teamName, setTeamName] = useState("");
@@ -53,6 +54,13 @@ function TeamManagement() {
         dispatch(searchEmployees(searchQuery || addMemberSearch));
     }, [dispatch, searchQuery, addMemberSearch]);
 
+    useEffect(() => {
+        if (initialMode === "form") {
+            setViewMode("form");
+            if (onModeHandled) onModeHandled();
+        }
+    }, [initialMode, onModeHandled]);
+
     const resetForm = () => {
         setEditingTeamId(null);
         setTeamName("");
@@ -70,6 +78,7 @@ function TeamManagement() {
         setTeamStatus(team.status || "Active");
         setSelectedMemberIds([]);
         setStatusMsg("");
+        setViewMode("form");
     };
 
     const handleSubmit = async (e) => {
@@ -87,6 +96,7 @@ function TeamManagement() {
             if (!res.error) {
                 setStatusMsg("Team updated.");
                 resetForm();
+                setViewMode("list");
                 dispatch(fetchManagedTeams(statusFilter));
             }
         } else {
@@ -102,6 +112,7 @@ function TeamManagement() {
             if (!res.error) {
                 setStatusMsg("Team created.");
                 resetForm();
+                setViewMode("list");
                 dispatch(fetchManagedTeams(statusFilter));
             }
         }
@@ -168,20 +179,53 @@ function TeamManagement() {
     return (
         <section className="admin-section">
             <div className="section-header-row">
-                <h2>Team &amp; Project Management ({managedTeams.length})</h2>
-                <select
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                >
-                    <option value="ALL">All Statuses</option>
-                    <option value="Active">Active Only</option>
-                    <option value="Inactive">Inactive Only</option>
-                </select>
+                <h2>
+                    {viewMode === "form"
+                        ? editingTeamId
+                            ? "Edit Team"
+                            : "Create New Team"
+                        : `Team & Project Management (${managedTeams.length})`}
+                </h2>
+                {viewMode === "list" ? (
+                    <div className="filter-bar">
+                        <select
+                            value={statusFilter}
+                            onChange={(e) => setStatusFilter(e.target.value)}
+                        >
+                            <option value="ALL">All Statuses</option>
+                            <option value="Active">Active Only</option>
+                            <option value="Inactive">Inactive Only</option>
+                        </select>
+                        <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => {
+                                resetForm();
+                                setStatusMsg("");
+                                setViewMode("form");
+                            }}
+                        >
+                            + Create Team
+                        </button>
+                    </div>
+                ) : (
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                            resetForm();
+                            setViewMode("list");
+                        }}
+                    >
+                        ← Back to All Teams
+                    </button>
+                )}
             </div>
 
             {managedTeamsError && <p className="error-message">{managedTeamsError}</p>}
             {statusMsg && <p className="success-message">{statusMsg}</p>}
 
+            {viewMode === "form" && (
             <form className="policy-form notice-manage-form" onSubmit={handleSubmit}>
                 <div className="form-row-3">
                     <div className="form-group">
@@ -269,15 +313,21 @@ function TeamManagement() {
                     >
                         {editingTeamId ? "Save Team Changes" : "Create Team"}
                     </button>
-                    {editingTeamId && (
-                        <button type="button" className="btn-secondary" onClick={resetForm}>
-                            Cancel Edit
-                        </button>
-                    )}
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                            resetForm();
+                            setViewMode("list");
+                        }}
+                    >
+                        Cancel
+                    </button>
                 </div>
             </form>
+            )}
 
-            {managedTeams.length === 0 ? (
+            {viewMode === "list" && (managedTeams.length === 0 ? (
                 <p className="empty-history">No teams found.</p>
             ) : (
                 <ul className="compact-list">
@@ -350,7 +400,7 @@ function TeamManagement() {
                         </li>
                     ))}
                 </ul>
-            )}
+            ))}
 
             {activeDetailTeamId && selectedTeamDetail && (
                 <div className="modal-backdrop" onClick={() => setActiveDetailTeamId(null)}>
@@ -489,12 +539,12 @@ function TeamManagement() {
                                 ) : (
                                     <ul className="compact-list">
                                         {selectedTeamDetail.upcomingLeaves.map((lv) => (
-                                            <li key={lv.leaveId} className="compact-item">
+                                            <li key={lv.id || lv.leaveId} className="compact-item">
                                                 <span>
                                                     <strong>{lv.employeeName}</strong> ({lv.leaveType})
                                                 </span>
                                                 <span className="card-meta">
-                                                    {lv.startDate} → {lv.endDate} ({lv.totalDays}d)
+                                                    {lv.startDate} → {lv.endDate} ({lv.days ?? lv.totalDays}d)
                                                 </span>
                                             </li>
                                         ))}
@@ -573,7 +623,7 @@ function TeamManagement() {
                             ) : (
                                 <ul className="compact-list">
                                     {teamCalendarData.leaves.map((lv) => (
-                                        <li key={lv.leaveId} className="compact-item">
+                                        <li key={lv.id || lv.leaveId} className="compact-item">
                                             <div>
                                                 <strong>{lv.employeeName}</strong> ({lv.employeeId}){" "}
                                                 <span className="type-badge">{lv.leaveType}</span>{" "}
@@ -588,7 +638,7 @@ function TeamManagement() {
                                                 </span>
                                             </div>
                                             <span className="card-meta">
-                                                {lv.startDate} → {lv.endDate} ({lv.totalDays}d)
+                                                {lv.startDate} → {lv.endDate} ({lv.days ?? lv.totalDays}d)
                                             </span>
                                         </li>
                                     ))}

@@ -20,7 +20,7 @@ function getLeaveBadgeClass(leaveType) {
     return "type-badge badge-casual";
 }
 
-function Dashboard() {
+function Dashboard({ section = "overview", onNavigate }) {
     const dispatch = useDispatch();
     const {
         currentUser: employee,
@@ -235,14 +235,26 @@ function Dashboard() {
                 </div>
             </header>
 
-            {dashboardSummary?.unreadImportantCount > 0 && (
-                <div className="error-message">
-                    You have {dashboardSummary.unreadImportantCount} unread Important/Urgent notice(s) on your Notice Board.
+            {section === "overview" && dashboardSummary?.unreadImportantCount > 0 && (
+                <div className="error-message section-header-row">
+                    <span>
+                        You have {dashboardSummary.unreadImportantCount} unread Important/Urgent notice(s) on your Notice Board.
+                    </span>
+                    {onNavigate && (
+                        <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            onClick={() => onNavigate("emp-notices")}
+                        >
+                            Open Notice Board
+                        </button>
+                    )}
                 </div>
             )}
 
-            <NoticeBoard />
+            {section === "notices" && <NoticeBoard />}
 
+            {section === "teams" && (
             <section className="notices-banner">
                 <div className="section-header-row">
                     <h2>My Teams &amp; Projects ({myTeams.length})</h2>
@@ -266,7 +278,99 @@ function Dashboard() {
                     </div>
                 )}
             </section>
+            )}
 
+            {section === "overview" && (
+                <>
+                    <section className="summary-grid summary-grid-5">
+                        <div className="summary-card">
+                            <span className="card-label">Casual Available</span>
+                            <strong className="card-value">{casualRemaining}</strong>
+                            <span className="card-meta">
+                                {displayEmployee.casualApproved} used of {displayEmployee.casualEntitlement}
+                            </span>
+                        </div>
+                        <div className="summary-card">
+                            <span className="card-label">Sick Available</span>
+                            <strong className="card-value">{sickRemaining}</strong>
+                            <span className="card-meta">
+                                {displayEmployee.sickApproved} used of {displayEmployee.sickEntitlement}
+                            </span>
+                        </div>
+                        <div className="summary-card">
+                            <span className="card-label">Assigned Teams</span>
+                            <strong className="card-value">{myTeams.length}</strong>
+                            <span className="card-meta">
+                                {onNavigate && (
+                                    <button
+                                        type="button"
+                                        className="btn-link-sm"
+                                        onClick={() => onNavigate("emp-teams")}
+                                    >
+                                        View teams →
+                                    </button>
+                                )}
+                            </span>
+                        </div>
+                        <div className="summary-card">
+                            <span className="card-label">Pending Leaves</span>
+                            <strong className="card-value">
+                                {dashboardSummary?.pendingLeavesCount ?? 0}
+                            </strong>
+                            <span className="card-meta">
+                                {onNavigate && (
+                                    <button
+                                        type="button"
+                                        className="btn-link-sm"
+                                        onClick={() => onNavigate("emp-leaves")}
+                                    >
+                                        Apply or view →
+                                    </button>
+                                )}
+                            </span>
+                        </div>
+                    </section>
+
+                    {dashboardSummary && (
+                        <section className="notices-banner">
+                            <div className="section-header-row">
+                                <h2>Upcoming Approved Leaves</h2>
+                                {onNavigate && (
+                                    <button
+                                        type="button"
+                                        className="btn-secondary btn-xs"
+                                        onClick={() => onNavigate("emp-leaves")}
+                                    >
+                                        Apply for Leave
+                                    </button>
+                                )}
+                            </div>
+                            {(dashboardSummary.upcomingApprovedLeaves || []).length === 0 ? (
+                                <p className="empty-history">No upcoming approved leaves scheduled.</p>
+                            ) : (
+                                <ul className="compact-list">
+                                    {dashboardSummary.upcomingApprovedLeaves.map((lv) => (
+                                        <li key={lv.id || lv.leaveId} className="compact-item">
+                                            <span>
+                                                <strong>{lv.leaveType}</strong>
+                                                {lv.otherCategory ? ` (${lv.otherCategory})` : ""}
+                                            </span>
+                                            <span className="card-meta">
+                                                {lv.startDate} → {lv.endDate} ({lv.days ?? lv.totalDays}d)
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </section>
+                    )}
+
+                    <NoticeBoard />
+                </>
+            )}
+
+            {section === "leaves" && (
+            <>
             <section className="summary-grid summary-grid-5">
                 <div className="summary-card">
                     <span className="card-label">Annual Core ({displayEmployee.year})</span>
@@ -523,6 +627,8 @@ function Dashboard() {
                 <h2>My Other Leave History ({displayEmployee.year})</h2>
                 {renderHistoryList(otherHistory, "No Other Leaves requested yet.")}
             </section>
+            </>
+            )}
         </div>
     );
 }
