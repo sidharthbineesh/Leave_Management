@@ -6,7 +6,6 @@ import {
   fetchAdminCalendarConfig,
   fetchCalendar,
   fetchCurrentUser,
-  logout,
   saveSchedule,
 } from "../store/leaveSlice";
 
@@ -305,41 +304,29 @@ function CalendarView() {
 
   return (
     <div className="dashboard-page">
-      <header className="dashboard-header">
+      <div className="admin-section page-subbar">
         <div>
-          <div className="title-row">
-            <h1>
-              {isAdmin
-                ? `Organization Calendar (${activeYear})`
-                : currentUser.role === "manager"
-                  ? `Team Leave Calendar (${activeYear})`
-                  : `My Leave Calendar (${activeYear})`}
-            </h1>
-            <span className="role-badge">{currentUser.role}</span>
-          </div>
+          <h2>
+            {isAdmin
+              ? `Organization Calendar (${activeYear})`
+              : currentUser.role === "manager"
+                ? `Team Leave Calendar (${activeYear})`
+                : `My Leave Calendar (${activeYear})`}
+          </h2>
           <p className="subtitle">
-            {currentUser.name} • Team: {currentUser.team || "Unassigned"} • Working:{" "}
+            Team: {currentUser.team || "Unassigned"} • Working:{" "}
             {mySchedule.workingWeekdays.map((d) => WEEKDAY_LABELS[d]).join(", ")}
           </p>
         </div>
-        <div className="header-actions">
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={calendarLoading}
-            onClick={() => dispatch(fetchCalendar(activeYear))}
-          >
-            {calendarLoading ? "Refreshing..." : "Refresh"}
-          </button>
-          <button
-            type="button"
-            className="btn-logout"
-            onClick={() => dispatch(logout())}
-          >
-            Logout
-          </button>
-        </div>
-      </header>
+        <button
+          type="button"
+          className="btn-secondary btn-xs"
+          disabled={calendarLoading}
+          onClick={() => dispatch(fetchCalendar(activeYear))}
+        >
+          {calendarLoading ? "Refreshing..." : "Refresh"}
+        </button>
+      </div>
 
       {calendarError && <p className="error-message">{calendarError}</p>}
 

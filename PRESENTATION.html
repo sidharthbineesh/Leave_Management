@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Leave, Notice Board &amp; Team Management System — Project Presentation</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --slide-bg: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --subtle: #64748b;
+      --primary: #4f46e5;
+      --primary-dark: #312e81;
+      --primary-soft: #eef2ff;
+      --teal: #0d9488;
+      --amber: #d97706;
+      --rose: #dc2626;
+      --border: #e2e8f0;
+      --dark-panel: #1e293b;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--dark-panel);
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .deck-frame {
+      width: 100%;
+      max-width: 1120px;
+      aspect-ratio: 16 / 9;
+      background: var(--slide-bg);
+      border-radius: 16px;
+      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .slide {
+      display: none;
+      flex: 1;
+      padding: 48px 56px 36px;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow-y: auto;
+    }
+
+    .slide.active {
+      display: flex;
+    }
+
+    .slide-dark {
+      background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 60%, #312e81 100%);
+      color: #f8fafc;
+    }
+
+    .slide-dark .muted,
+    .slide-dark .slide-footer {
+      color: #cbd5e1;
+    }
+
+    .eyebrow {
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--primary);
+      margin-bottom: 8px;
+    }
+
+    .slide-dark .eyebrow {
+      color: #a5b4fc;
+    }
+
+    h1 {
+      font-size: 2.65rem;
+      line-height: 1.15;
+      font-weight: 800;
+      margin-bottom: 16px;
+    }
+
+    h2 {
+      font-size: 1.85rem;
+      line-height: 1.2;
+      font-weight: 800;
+      color: var(--ink);
+      margin-bottom: 18px;
+    }
+
+    .lead {
+      font-size: 1.15rem;
+      line-height: 1.55;
+      color: var(--muted);
+      max-width: 780px;
+    }
+
+    .slide-dark .lead {
+      color: #e2e8f0;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+
+    .card-accent {
+      border-top: 4px solid var(--primary);
+    }
+
+    .card-teal { border-top: 4px solid var(--teal); }
+    .card-amber { border-top: 4px solid var(--amber); }
+    .card-rose { border-top: 4px solid var(--rose); }
+
+    .card h3 {
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin-bottom: 8px;
+      color: var(--ink);
+    }
+
+    .card p, .card li {
+      font-size: 0.92rem;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+
+    ul.clean {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    ul.clean li::before {
+      content: "• ";
+      color: var(--primary);
+      font-weight: 800;
+    }
+
+    .stat-num {
+      font-size: 2rem;
+      font-weight: 800;
+      color: var(--primary);
+      line-height: 1.1;
+      margin-bottom: 4px;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+      border: 1px solid #c7d2fe;
+    }
+
+    .slide-dark .pill {
+      background: rgba(165, 180, 252, 0.16);
+      color: #e0e7ff;
+      border-color: rgba(165, 180, 252, 0.35);
+    }
+
+    .arch-flow {
+      display: flex;
+      align-items: stretch;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 14px 0;
+    }
+
+    .arch-box {
+      flex: 1;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-top: 4px solid var(--primary);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .arch-arrow {
+      display: flex;
+      align-items: center;
+      font-size: 1.4rem;
+      font-weight: 800;
+      color: var(--primary);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      background: #f8fafc;
+      color: var(--ink);
+      font-weight: 700;
+    }
+
+    td { color: var(--muted); }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.84em;
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    .slide-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+      color: var(--subtle);
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      margin-top: 12px;
+    }
+
+    .slide-dark .slide-footer {
+      border-top-color: rgba(255, 255, 255, 0.14);
+    }
+
+    .controls {
+      width: 100%;
+      max-width: 1120px;
+      margin-top: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #e2e8f0;
+      font-size: 0.88rem;
+    }
+
+    .ctrl-group {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .ctrl-btn {
+      background: #334155;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 7px 14px;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .ctrl-btn:hover { background: #475569; }
+
+    .notes-box {
+      width: 100%;
+      max-width: 1120px;
+      margin-top: 12px;
+      background: #0f172a;
+      color: #cbd5e1;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 12px 16px;
+      font-size: 0.88rem;
+      line-height: 1.5;
+      display: none;
+    }
+
+    .notes-box.visible { display: block; }
+
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .controls, .notes-box { display: none !important; }
+      .deck-frame {
+        box-shadow: none;
+        border-radius: 0;
+        aspect-ratio: auto;
+        max-width: none;
+      }
+      .slide {
+        display: flex !important;
+        page-break-after: always;
+        min-height: 95vh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="deck-frame" id="deck">
+    <!-- SLIDE 1: TITLE -->
+    <section class="slide slide-dark active" data-notes="Introduce the project: an end-to-end Leave, Notice Board, and Team/Project Management platform built with React, Redux Toolkit, FastAPI, and MongoDB.">
+      <div>
+        <div class="eyebrow">System Architecture &amp; SRS Addendum Implementation</div>
+        <h1>Leave, Notice Board &amp; Team Management System</h1>
+        <p class="lead">
+          A role-based workforce portal combining policy-driven leave management,
+          targeted organization &amp; team announcements, and flexible multi-project
+          team assignments.
+        </p>
+        <div class="pill-row">
+          <span class="pill">React + Vite</span>
+          <span class="pill">Redux Toolkit</span>
+          <span class="pill">FastAPI (Python)</span>
+          <span class="pill">MongoDB (PyMongo)</span>
+          <span class="pill">JWT + bcrypt</span>
+          <span class="pill">pytest Verified</span>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card" style="background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.16);">
+          <h3 style="color:#fff;">Module 1: Leave Engine</h3>
+          <p style="color:#cbd5e1;">Calendar-year rules, working-day exceptions, pending reservation, Other Leave &amp; idempotent annual reset.</p>
+        </div>
+        <div class="card" style="background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.16);">
+          <h3 style="color:#fff;">Module 2: Notice Board</h3>
+          <p style="color:#cbd5e1;">Org &amp; multi-team targeting, priorities, attachments &amp; per-employee read tracking.</p>
+        </div>
+        <div class="card" style="background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.16);">
+          <h3 style="color:#fff;">Module 3: Team &amp; Projects</h3>
+          <p style="color:#cbd5e1;">Many-to-many project memberships, transfers, team leave calendars &amp; dynamic notice visibility.</p>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Use ← / → keys or buttons below to navigate</span>
+        <span>Slide 1 / 11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 2: PROBLEM & OBJECTIVES -->
+    <section class="slide" data-notes="Explain why the SRS Addendum expanded the original leave tracker into three tightly integrated modules.">
+      <div>
+        <div class="eyebrow">01 · Project Scope</div>
+        <h2>Why Extend the Leave Management System?</h2>
+        <div class="grid-3">
+          <div class="card card-accent">
+            <h3>Policy Accuracy</h3>
+            <ul class="clean">
+              <li>Calendar-year leave cycle (Jan 1 – Dec 31) with zero carry-forward.</li>
+              <li>Custom working schedules, Saturday/Sunday selections &amp; public holidays.</li>
+              <li>Pending balance reservation &amp; immutable historical records.</li>
+            </ul>
+          </div>
+          <div class="card card-teal">
+            <h3>Targeted Communication</h3>
+            <ul class="clean">
+              <li>Replace scattered messages with a central Notice Board.</li>
+              <li>Target Entire Organization or specific Project Teams without duplicates.</li>
+              <li>Track unread urgent notices and employee read timestamps.</li>
+            </ul>
+          </div>
+          <div class="card card-amber">
+            <h3>Dynamic Team Structure</h3>
+            <ul class="clean">
+              <li>Employees often work across multiple projects simultaneously.</li>
+              <li>Membership changes must instantly update notice access and team calendars.</li>
+              <li>Retain full historical membership and audit trails.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>Leave, Notice Board &amp; Team Management</span>
+        <span>Slide 2 / 11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: SYSTEM ARCHITECTURE -->
+    <section class="slide" data-notes="Walk through the two-way React -> Redux -> FastAPI -> MongoDB pipeline plus BackgroundTasks email and attachment storage.">
+      <div>
+        <div class="eyebrow">02 · Technical Architecture</div>
+        <h2>End-to-End Application Pipeline</h2>
+        <div class="arch-flow">
+          <div class="arch-box">
+            <h3>React + Vite UI</h3>
+            <p>Role-based VS Code-style vertical sidebar, focused Dashboard, Notice Board, Team Management, Calendar &amp; Profile views.</p>
+            <p><code>sessionStorage</code> JWT isolation per tab.</p>
+          </div>
+          <div class="arch-arrow">⇄</div>
+          <div class="arch-box">
+            <h3>Redux Toolkit</h3>
+            <p>Centralized async thunks &amp; state slices in <code>leaveSlice.js</code> for leaves, notices, read status, teams &amp; dashboard summaries.</p>
+          </div>
+          <div class="arch-arrow">⇄</div>
+          <div class="arch-box">
+            <h3>FastAPI Backend</h3>
+            <p>REST endpoints with JWT + <code>require_roles()</code> RBAC, Pydantic validation &amp; <code>FileResponse</code> attachments.</p>
+          </div>
+          <div class="arch-arrow">⇄</div>
+          <div class="arch-box">
+            <h3>MongoDB</h3>
+            <p>12 collections with unique &amp; partial indexes for idempotent annual resets, read tracking &amp; multi-team memberships.</p>
+          </div>
+        </div>
+        <div class="card" style="margin-top:12px;">
+          <h3>Key Architectural Principles</h3>
+          <p>Server-side authorization on every endpoint • Atomic balance updates • Dynamic notice visibility computed from live <code>team_memberships</code>.</p>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>Stack: React 19 • Redux Toolkit • FastAPI • PyMongo</span>
+        <span>Slide 3 / 11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: DATABASE SCHEMA -->
+    <section class="slide" data-notes="Highlight the 12 MongoDB collections in backend/db.py and how new collections connect to existing ones.">
+      <div>
+        <div class="eyebrow">03 · Data Model (MongoDB)</div>
+        <h2>Collections &amp; Indexing Strategy</h2>
+        <div class="grid-2">
+          <div class="card card-accent">
+            <h3>Core Leave &amp; Config Collections</h3>
+            <table>
+              <thead><tr><th>Collection</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td><code>users</code></td><td>Employees, managers, admins &amp; primary dept</td></tr>
+                <tr><td><code>leaves</code></td><td>Applications, approvals, counted dates &amp; year</td></tr>
+                <tr><td><code>leave_balances</code></td><td>Unique <code>(employeeId, year)</code> balances &amp; expired totals</td></tr>
+                <tr><td><code>work_schedules</code> &amp; <code>holidays</code></td><td>Org/team/user schedules &amp; public holidays</td></tr>
+                <tr><td><code>leave_policies</code> &amp; <code>year_resets</code></td><td>Default entitlements, Other categories &amp; reset log</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="card card-teal">
+            <h3>Notice Board, Teams &amp; Audit Collections</h3>
+            <table>
+              <thead><tr><th>Collection</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td><code>notices</code></td><td>Audience, <code>targetTeams</code>, priority, dates, attachments, history</td></tr>
+                <tr><td><code>notice_reads</code></td><td>Unique <code>(noticeId, employeeId)</code> preserving <code>firstReadAt</code></td></tr>
+                <tr><td><code>teams</code></td><td>Unique <code>teamId</code> &amp; case-insensitive <code>nameLower</code>, status</td></tr>
+                <tr><td><code>team_memberships</code></td><td>Partial unique index on <code>(teamId, employeeId)</code> where <code>isActive: true</code></td></tr>
+                <tr><td><code>audit_logs</code></td><td>Actor, action, target, timestamp, <code>previousValue</code> → <code>newValue</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>Defined in backend/db.py with automated index creation on startup</span>
+        <span>Slide 4 / 11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: MODULE 1 LEAVE MANAGEMENT -->
+    <section class="slide" data-notes="Briefly summarize Module 1 rules already completed and verified by test_annual_reset.py.">
+      <div>
+        <div class="eyebrow">04 · Module 1</div>
+        <h2>Finalized Leave Policy &amp; Annual Reset</h2>
+        <div class="grid-4">
+          <div class="card">
+            <div class="stat-num">12 / 6</div>
+            <h3>Annual Core</h3>
+            <p>Casual (12d) &amp; Sick (6d) per Jan–Dec calendar year, plus configurable Other Leave.</p>
+          </div>
+          <div class="card">
+            <div class="stat-num">Reserve</div>
+            <h3>Pending Guard</h3>
+            <p>Pending requests reserve days immediately; released on rejection/cancellation.</p>
+          </div>
+          <div class="card">
+            <div class="stat-num">Custom</div>
+            <h3>Working Calendar</h3>
+            <p>Excludes non-working weekends &amp; holidays unless an employee explicitly selects weekend dates.</p>
+          </div>
+          <div class="card">
+            <div class="stat-num">Auto</div>
+            <h3>Admin &amp; Reset</h3>
+            <p>Admin leaves auto-approve; Jan 1 reset closes prior year, marks unused expired &amp; preserves history.</p>
+          </div>
+        </div>
+        <div class="card" style="margin-top:16px;">
+          <h3>Other Leave &amp; Auditability</h3>
+          <p>Other Leave follows the shared manager approval workflow without consuming Casual/Sick balances, maintains separate history, and supports inline per-employee quota overrides by Admin.</p>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>Covered by calendar_utils.py, main.py &amp; test_annual_reset.py</span>
+        <span>Slide 5 / 11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: MODULE 2 NOTICE BOARD -->
+    <section class="slide" data-notes="Explain Module 2 features: visibility rules, deduplication, attachments, read tracking, and manager ownership boundaries.">
+      <div>
+        <div class="eyebrow">05 · Module 2</div>
+        <h2>Centralized Notice Board</h2>
+        <div class="grid-2">
+          <div class="card card-accent">
+            <h3>Permissions &amp; Targeting</h3>
+            <ul class="clean">
+              <li><strong>Managers &amp; Admins</strong> create notices; employees are read-only.</li>
+              <li><strong>Manager boundary:</strong> can edit, publish/unpublish, delete, and view read stats only for notices they created (<code>403</code> on others').</li>
+              <li><strong>Admin override:</strong> centralized management of all notices across managers.</li>
+              <li><strong>Audience:</strong> Entire Organization, single team, or multiple teams — deduplicated if an employee belongs to multiple target teams.</li>
+            </ul>
+          </div>
+          <div class="card card-amber">
+            <h3>Rich Features &amp; Notifications</h3>
+            <ul class="clean">
+              <li>Categories (7 types), Priorities (<code>Normal</code>, <code>Important</code>, <code>Urgent</code>), Publication &amp; Expiry windows.</li>
+              <li>Base64 attachment upload (max 5 MB, validated extensions) + authorized <code>FileResponse</code> downloads.</li>
+              <li>Idempotent per-employee read tracking (<code>POST /api/notices/{id}/read</code>) &amp; reader/unread breakdown.</li>
+              <li>All notices (<code>Normal</code>, <code>Important</code>, <code>Urgent</code>) are delivered strictly in-app with distinct priority highlights.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>Components: NoticeBoard.jsx, NoticeManagement.jsx</span>
+        <span>Slide 6 / 11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 7: MODULE 3 TEAM & PROJECT MANAGEMENT -->
+    <section class="slide" data-notes="Show how Team Management unlocks multi-project assignments, team calendars, and dynamic Notice Board targeting.">
+      <div>
+        <div class="eyebrow">06 · Module 3</div>
+        <h2>Team &amp; Project Management</h2>
+        <div class="grid-3">
+          <div class="card card-accent">
+            <h3>Many-to-Many Teams</h3>
+            <ul class="clean">
+              <li>Employees can belong to multiple active projects simultaneously.</li>
+              <li>Unique case-insensitive team names and duplicate-member prevention.</li>
+              <li>Active/Inactive status lifecycle; Admin-only permanent delete.</li>
+            </ul>
+          </div>
+          <div class="card card-teal">
+            <h3>Assignments &amp; History</h3>
+            <ul class="clean">
+              <li>Live employee search by name, ID, or department.</li>
+              <li>Multi-add, soft-remove, and atomic team transfers.</li>
+              <li>Soft removal keeps <code>team_memberships</code> history intact for auditing.</li>
+            </ul>
+          </div>
+          <div class="card card-amber">
+            <h3>Cross-Module Sync</h3>
+            <ul class="clean">
+              <li>Membership changes take effect immediately for team-specific notices.</li>
+              <li><strong>Team Leave Calendar:</strong> multi-team members appear in every assigned team's calendar.</li>
+              <li>Team detail modal shows members, on-leave status, team notices &amp; history.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>Component: TeamManagement.jsx • API: /api/teams*, /api/my-teams, /api/employees/search</span>
+        <span>Slide 7 / 11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 8: ROLE-BASED NAVIGATION & UX -->
+    <section class="slide" data-notes="Highlight the clean VS Code-style vertical sidebar, per-role pages, dedicated List -> Create/Edit workflows, and per-tab sessionStorage.">
+      <div>
+        <div class="eyebrow">07 · Role-Based Navigation &amp; UX</div>
+        <h2>Unclustered Workspace &amp; Role Matrix</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Role</th>
+              <th>Primary Workspace Pages</th>
+              <th>Management Scope</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Admin</strong></td>
+              <td>Overview, Approvals &amp; History, Employee Leave Overview, Leave Calendar, Teams &amp; Projects, Notice Board, Manage Notices, Employees &amp; Depts, Policies &amp; Annual Reset, Audit Logs, My Leaves, My Profile</td>
+              <td>Full organization control, all notices, email settings, delete teams, user CRUD</td>
+            </tr>
+            <tr>
+              <td><strong>Manager</strong></td>
+              <td>Overview, Approvals &amp; History, Team Balances, Leave Calendar, Teams &amp; Projects, Notice Board, Manage Notices, My Leaves, My Profile</td>
+              <td>Approve/mark leaves, manage teams &amp; memberships, manage own notices</td>
+            </tr>
+            <tr>
+              <td><strong>Employee</strong></td>
+              <td>Dashboard, Notice Board, Apply &amp; My Leaves, My Teams / Projects (read-only), Leave Calendar, My Profile</td>
+              <td>Apply/cancel leaves, read notices &amp; download attachments, view own teams</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="pill-row">
+          <span class="pill">VS Code Vertical Sidebar</span>
+          <span class="pill">Dedicated List → Create/Edit Sub-Pages</span>
+          <span class="pill">Per-Tab sessionStorage Auth</span>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>Implemented across App.jsx, AdminDashboard.jsx, Dashboard.jsx &amp; ProfileView.jsx</span>
+        <span>Slide 8 / 11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 9: DASHBOARDS & AUDIT LOGS -->
+    <section class="slide" data-notes="Mention the Overview dashboard widgets and the structured previousValue/newValue audit diffs.">
+      <div>
+        <div class="eyebrow">08 · Visibility &amp; Governance</div>
+        <h2>Overview Widgets &amp; Structured Audit Logs</h2>
+        <div class="grid-2">
+          <div class="card card-accent">
+            <h3>Dashboard Overview Widgets</h3>
+            <ul class="clean">
+              <li><strong>Org / Manager Metrics:</strong> Active teams &amp; projects, multi-team employees, pending/on-leave counts, active &amp; urgent notices, total reads.</li>
+              <li><strong>Team Distribution:</strong> Member count and upcoming approved leaves per team.</li>
+              <li><strong>On Leave Today &amp; Upcoming:</strong> Real-time visibility into absences.</li>
+              <li><strong>Recent Notices &amp; Read Stats:</strong> Live <code>readCount / targetedCount</code> progress.</li>
+              <li><strong>Employee Highlights:</strong> Unread Important/Urgent alerts, upcoming leaves &amp; assigned projects.</li>
+            </ul>
+          </div>
+          <div class="card card-rose">
+            <h3>Structured Audit Trail</h3>
+            <ul class="clean">
+              <li>Covers all Leave, Notice Board, and Team Management mutations.</li>
+              <li>Stores <code>actorId</code>, <code>action</code>, <code>targetId</code>, <code>createdAt</code>, human-readable <code>details</code>, plus structured <code>previousValue</code> &amp; <code>newValue</code> JSON diffs.</li>
+              <li>Admin Audit Log Viewer supports filtering by Action and Actor with color-coded <strong>Prev → New</strong> change chips.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>Endpoint: GET /api/dashboard/summary &amp; GET /api/admin/audit-logs</span>
+        <span>Slide 9 / 11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 10: TESTING & VERIFICATION -->
+    <section class="slide" data-notes="Summarize the pytest suites covering annual reset, admin CRUD, and all SRS acceptance scenarios 5-10.">
+      <div>
+        <div class="eyebrow">09 · Quality Assurance</div>
+        <h2>Automated Verification with <code>pytest</code></h2>
+        <div class="grid-3">
+          <div class="card card-accent">
+            <h3><code>test_annual_reset.py</code></h3>
+            <p>Verifies calendar-year closure, unused leave expiration, stale pending cancellation, idempotent re-execution, and closed-year mutation guards.</p>
+          </div>
+          <div class="card card-teal">
+            <h3><code>test_admin_management.py</code></h3>
+            <p>Verifies user &amp; team CRUD, active-member delete protection, admin self-demotion guard, legacy notice lifecycle, and audit log filtering.</p>
+          </div>
+          <div class="card card-amber">
+            <h3><code>test_notices_and_teams.py</code></h3>
+            <p>Covers SRS Scenarios 5–10: org/team visibility, multi-team deduplication, membership removal retaining history, multi-manager boundaries, attachments &amp; read tracking.</p>
+          </div>
+        </div>
+        <div class="card" style="margin-top:16px;">
+          <h3>Isolated Fast Execution</h3>
+          <p>Uses <code>pytest</code> fixtures, <code>monkeypatch</code> with in-memory <code>FakeCollection</code> mocks, and <code>tmp_path</code> for attachment tests — runs offline without touching production MongoDB.</p>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>Run via: .\venv\Scripts\pytest.exe -v</span>
+        <span>Slide 10 / 11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 11: SUMMARY & FUTURE ROADMAP -->
+    <section class="slide slide-dark" data-notes="Wrap up with architectural readiness for future HR modules and open for demo / Q&A.">
+      <div>
+        <div class="eyebrow">10 · Conclusion &amp; Extensibility</div>
+        <h1>Ready for Live Demo &amp; Future Modules</h1>
+        <p class="lead">
+          Decoupled roles, dynamic team memberships, transactional balance tracking,
+          and full auditability provide a clean foundation for expansion.
+        </p>
+      </div>
+
+      <div class="grid-4">
+        <div class="card" style="background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.16);">
+          <h3 style="color:#fff;">Attendance</h3>
+          <p style="color:#cbd5e1;">Links directly to <code>empId</code> &amp; effective working schedules.</p>
+        </div>
+        <div class="card" style="background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.16);">
+          <h3 style="color:#fff;">Work From Home</h3>
+          <p style="color:#cbd5e1;">Reuses manager approval flow &amp; team calendars.</p>
+        </div>
+        <div class="card" style="background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.16);">
+          <h3 style="color:#fff;">Payroll Sync</h3>
+          <p style="color:#cbd5e1;">Consumes immutable annual leave records &amp; closing balances.</p>
+        </div>
+        <div class="card" style="background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.16);">
+          <h3 style="color:#fff;">Performance</h3>
+          <p style="color:#cbd5e1;">Maps to project assignments in <code>team_memberships</code>.</p>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Thank You — Questions &amp; Live Walkthrough</span>
+        <span>Slide 11 / 11</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="controls">
+    <div class="ctrl-group">
+      <button class="ctrl-btn" id="prevBtn" type="button">← Previous</button>
+      <button class="ctrl-btn" id="nextBtn" type="button">Next →</button>
+      <span id="counter" style="margin-left:8px;">1 / 11</span>
+    </div>
+    <div class="ctrl-group">
+      <button class="ctrl-btn" id="notesBtn" type="button">Speaker Notes (N)</button>
+      <button class="ctrl-btn" id="fsBtn" type="button">Fullscreen (F)</button>
+      <button class="ctrl-btn" id="printBtn" type="button">Print / PDF</button>
+    </div>
+  </div>
+
+  <div class="notes-box" id="notesBox"></div>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll(".slide"));
+    const counter = document.getElementById("counter");
+    const notesBox = document.getElementById("notesBox");
+    const deck = document.getElementById("deck");
+    let current = 0;
+
+    function showSlide(index) {
+      current = (index + slides.length) % slides.length;
+      slides.forEach((s, i) => s.classList.toggle("active", i === current));
+      counter.textContent = `${current + 1} / ${slides.length}`;
+      const note = slides[current].dataset.notes || "";
+      notesBox.innerHTML = `<strong>Speaker Notes (Slide ${current + 1}):</strong> ${note}`;
+    }
+
+    document.getElementById("prevBtn").addEventListener("click", () => showSlide(current - 1));
+    document.getElementById("nextBtn").addEventListener("click", () => showSlide(current + 1));
+    document.getElementById("notesBtn").addEventListener("click", () => {
+      notesBox.classList.toggle("visible");
+    });
+    document.getElementById("fsBtn").addEventListener("click", () => {
+      if (!document.fullscreenElement) deck.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    });
+    document.getElementById("printBtn").addEventListener("click", () => window.print());
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === " ") {
+        e.preventDefault();
+        showSlide(current + 1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        showSlide(current - 1);
+      } else if (e.key.toLowerCase() === "n") {
+        notesBox.classList.toggle("visible");
+      } else if (e.key.toLowerCase() === "f") {
+        if (!document.fullscreenElement) deck.requestFullscreen?.();
+        else document.exitFullscreen?.();
+      }
+    });
+
+    showSlide(0);
+  </script>
+</body>
+</html>

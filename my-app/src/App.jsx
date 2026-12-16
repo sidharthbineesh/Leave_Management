@@ -5,7 +5,8 @@ import Dashboard from "./components/Dashboard";
 import AdminDashboard from "./components/AdminDashboard";
 import CalendarView from "./components/CalendarView";
 import ProfileView from "./components/ProfileView";
-import { fetchCurrentUser } from "./store/leaveSlice";
+import TopBar from "./components/TopBar";
+import { fetchCurrentUser, fetchNotifications } from "./store/leaveSlice";
 import "./App.css";
 
 function App() {
@@ -16,6 +17,7 @@ function App() {
   const [activeTab, setActiveTab] = useState(null);
   const [noticeInitialMode, setNoticeInitialMode] = useState("list");
   const [teamInitialMode, setTeamInitialMode] = useState("list");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   useEffect(() => {
     if (token && !currentUser) {
@@ -28,6 +30,15 @@ function App() {
     setNoticeInitialMode("list");
     setTeamInitialMode("list");
   }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (!currentUser?.id) return undefined;
+    dispatch(fetchNotifications());
+    const timer = setInterval(() => {
+      dispatch(fetchNotifications());
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [dispatch, currentUser?.id]);
 
   if (sessionChecking) {
     return (
@@ -100,58 +111,94 @@ function App() {
     </button>
   );
 
+  const pageTitles = {
+    "admin-overview": "Overview",
+    "admin-approvals": "Approvals & History",
+    "admin-balances": isAdmin ? "Employee Leave Overview" : "Team Balances",
+    "admin-teams": "Teams & Projects",
+    "admin-notice-board": "Notice Board",
+    "admin-manage-notices": "Manage Notices",
+    "admin-users": "Employees & Depts",
+    "admin-policies": "Policies & Annual Reset",
+    "admin-audit": "Audit Logs",
+    "emp-overview": "Dashboard",
+    "emp-notices": "Notice Board",
+    "emp-leaves": isReviewer ? "My Leaves" : "Apply & My Leaves",
+    "emp-teams": "My Teams / Projects",
+    calendar: "Leave Calendar",
+    profile: "My Profile",
+  };
+  const pageTitle = pageTitles[effectiveTab] || "";
+
   return (
     <main className="app-shell app-shell-workspace">
-      <nav className="view-tabs" aria-label="Primary Workspace Navigation">
-        {isReviewer ? (
-          <>
-            <div className="sidebar-brand">OVERVIEW</div>
-            {navBtn("admin-overview", "Overview")}
+      <nav
+        className={sidebarCollapsed ? "view-tabs collapsed" : "view-tabs"}
+        aria-label="Primary Workspace Navigation"
+      >
+        <div className="sidebar-toggle-row">
+          {!sidebarCollapsed && (
+            <div className="sidebar-brand">
+              {isReviewer ? "OVERVIEW" : "WORKSPACE"}
+            </div>
+          )}
+          <button
+            type="button"
+            className="sidebar-toggle-btn"
+            onClick={() => setSidebarCollapsed((prev) => !prev)}
+            title={sidebarCollapsed ? "Expand sidebar" : "Minimize sidebar"}
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Minimize sidebar"}
+            aria-expanded={!sidebarCollapsed}
+          >
+            {sidebarCollapsed ? "»" : "«"}
+          </button>
+        </div>
 
-            <div className="sidebar-brand sidebar-group-label">LEAVE MANAGEMENT</div>
-            {navBtn("admin-approvals", "Approvals & History")}
-            {navBtn("admin-balances", isAdmin ? "Employee Leave Overview" : "Team Balances")}
-            {navBtn("calendar", "Leave Calendar")}
+        <div className="sidebar-nav-items">
+          {isReviewer ? (
+            <>
+              {navBtn("admin-overview", "Overview")}
 
-            <div className="sidebar-brand sidebar-group-label">TEAMS & NOTICES</div>
-            {navBtn("admin-teams", "Teams & Projects")}
-            {navBtn("admin-notice-board", "Notice Board")}
-            {navBtn("admin-manage-notices", "Manage Notices")}
+              <div className="sidebar-brand sidebar-group-label">LEAVE MANAGEMENT</div>
+              {navBtn("admin-approvals", "Approvals & History")}
+              {navBtn("admin-balances", isAdmin ? "Employee Leave Overview" : "Team Balances")}
+              {navBtn("calendar", "Leave Calendar")}
 
-            {isAdmin && (
-              <>
-                <div className="sidebar-brand sidebar-group-label">ADMINISTRATION</div>
-                {navBtn("admin-users", "Employees & Depts")}
-                {navBtn("admin-policies", "Policies & Annual Reset")}
-                {navBtn("admin-audit", "Audit Logs")}
-              </>
-            )}
+              <div className="sidebar-brand sidebar-group-label">TEAMS & NOTICES</div>
+              {navBtn("admin-teams", "Teams & Projects")}
+              {navBtn("admin-notice-board", "Notice Board")}
+              {navBtn("admin-manage-notices", "Manage Notices")}
 
-            <div className="sidebar-brand sidebar-group-label">PERSONAL</div>
-            {navBtn("emp-leaves", "My Leaves")}
-            {navBtn("profile", "My Profile")}
-          </>
-        ) : (
-          <>
-            <div className="sidebar-brand">WORKSPACE</div>
-            {navBtn("emp-overview", "Dashboard")}
-            {navBtn("emp-notices", "Notice Board")}
-            {navBtn("emp-leaves", "Apply & My Leaves")}
-            {navBtn("emp-teams", "My Teams / Projects")}
-            {navBtn("calendar", "Leave Calendar")}
-            {navBtn("profile", "My Profile")}
-          </>
-        )}
+              {isAdmin && (
+                <>
+                  <div className="sidebar-brand sidebar-group-label">ADMINISTRATION</div>
+                  {navBtn("admin-users", "Employees & Depts")}
+                  {navBtn("admin-policies", "Policies & Annual Reset")}
+                  {navBtn("admin-audit", "Audit Logs")}
+                </>
+              )}
 
-        <div className="sidebar-footer">
-          <div className="sidebar-user-name">{currentUser.name}</div>
-          <div className="sidebar-user-role">
-            {currentUser.id} · {currentUser.role}
-          </div>
+              <div className="sidebar-brand sidebar-group-label">PERSONAL</div>
+              {navBtn("emp-leaves", "My Leaves")}
+              {navBtn("profile", "My Profile")}
+            </>
+          ) : (
+            <>
+              {navBtn("emp-overview", "Dashboard")}
+              {navBtn("emp-notices", "Notice Board")}
+              {navBtn("emp-leaves", "Apply & My Leaves")}
+              {navBtn("emp-teams", "My Teams / Projects")}
+              {navBtn("calendar", "Leave Calendar")}
+              {navBtn("profile", "My Profile")}
+            </>
+          )}
         </div>
       </nav>
 
-      <div className="workspace-content">{view}</div>
+      <div className="workspace-main">
+        <TopBar pageTitle={pageTitle} onNavigate={goToPage} />
+        <div className="workspace-content">{view}</div>
+      </div>
     </main>
   );
 }

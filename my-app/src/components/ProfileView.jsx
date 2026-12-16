@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { fetchMyTeams, logout } from "../store/leaveSlice";
+import { fetchMyTeams } from "../store/leaveSlice";
 
 const WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -22,24 +22,15 @@ function ProfileView() {
 
     return (
         <div className="dashboard-shell">
-            <header className="dashboard-header">
-                <div>
-                    <h1>My Profile</h1>
-                    <p className="subtitle">
-                        Account details, working schedule, and assigned project teams
-                    </p>
-                </div>
-                <button
-                    type="button"
-                    className="btn-logout"
-                    onClick={() => dispatch(logout())}
-                >
-                    Logout
-                </button>
-            </header>
-
             <section className="admin-section">
-                <h2>Identity &amp; Role</h2>
+                <div className="section-header-row">
+                    <div>
+                        <h2>My Profile</h2>
+                        <p className="subtitle">
+                            Account details, working schedule, and assigned project teams
+                        </p>
+                    </div>
+                </div>
                 <div className="summary-grid summary-grid-5">
                     <div className="summary-card">
                         <span className="card-label">Employee ID</span>

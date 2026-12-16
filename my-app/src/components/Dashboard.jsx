@@ -9,7 +9,6 @@ import {
     fetchMyTeams,
     fetchMyYearSummary,
     fetchPolicy,
-    logout,
     previewLeaveDays,
 } from "../store/leaveSlice";
 import NoticeBoard from "./NoticeBoard";
@@ -200,40 +199,22 @@ function Dashboard({ section = "overview", onNavigate }) {
 
     return (
         <div className="dashboard-page">
-            <header className="dashboard-header">
-                <div>
-                    <div className="title-row">
-                        <h1>Welcome, {employee.name}</h1>
-                        <span className="role-badge">{employee.role}</span>
-                    </div>
-                    <p className="subtitle">
-                        {employee.id} • {employee.email} • Leave Year {displayEmployee.year}
-                    </p>
-                </div>
-                <div className="header-actions">
-                    {(employee.availableYears || []).length > 1 && (
-                        <select
-                            className="year-select"
-                            value={viewingYear}
-                            onChange={(e) => handleYearChange(e.target.value)}
-                            disabled={myYearLoading}
-                        >
-                            {employee.availableYears.map((yr) => (
-                                <option key={yr} value={yr}>
-                                    Leave Year {yr}
-                                </option>
-                            ))}
-                        </select>
-                    )}
-                    <button
-                        type="button"
-                        className="btn-logout"
-                        onClick={() => dispatch(logout())}
+            {(employee.availableYears || []).length > 1 && (
+                <div className="page-utility-row">
+                    <select
+                        className="year-select"
+                        value={viewingYear}
+                        onChange={(e) => handleYearChange(e.target.value)}
+                        disabled={myYearLoading}
                     >
-                        Logout
-                    </button>
+                        {employee.availableYears.map((yr) => (
+                            <option key={yr} value={yr}>
+                                Leave Year {yr}
+                            </option>
+                        ))}
+                    </select>
                 </div>
-            </header>
+            )}
 
             {section === "overview" && dashboardSummary?.unreadImportantCount > 0 && (
                 <div className="error-message section-header-row">

@@ -4,7 +4,7 @@ import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Depends, status, Query
+from fastapi import BackgroundTasks,FastAPI, HTTPException, Depends, status, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -12,7 +12,7 @@ from pymongo.errors import PyMongoError
 from pymongo import ReturnDocument
 from typing import Any, Literal, Optional
 from calendar_utils import calculate_leave_days, get_effective_schedule
-from email_utils import send_notice_emails
+from email_utils import send_leave_decision_email,send_notice_emails
 
 from auth import (
     create_access_token,
@@ -77,6 +77,10 @@ app.add_middleware(
 class LoginRequest(BaseModel):
     email:str
     password:str
+
+class ChangePasswordRequest(BaseModel):
+    currentPassword:str
+    newPassword:str
 
 class ApplyLeaveRequest(BaseModel):
     leaveType: Literal["Casual Leave", "Sick Leave", "Other Leave"]
@@ -221,14 +225,6 @@ class NoticeUpdateRequest(BaseModel):
 
 class NoticePublishRequest(BaseModel):
     isPublished: bool
-
-
-class NoticeEmailSettingsRequest(BaseModel):
-    enabled: bool = True
-    notifyOnPriorities: list[Literal["Normal", "Important", "Urgent"]] = [
-        "Important",
-        "Urgent",
-    ]
 
 
 class TeamFullCreateRequest(BaseModel):
@@ -641,6 +637,16 @@ def get_me(
         )
     }
 
+@app.post("/api/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: dict=Depends(get_current_user),
+):
+    if not verify_password(payload.currentPassword, current_user["passwordHash"]):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    if len(payload.newPassword.strip())<6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters long.")
+
 
 def create_leave_record(
     target_user: dict,
@@ -913,10 +919,26 @@ def mark_employee_leave(
 
 
 @app.patch("/api/approvals/{leave_id}")
+def review_leave_route(
+    leave_id: str,
+    payload: ReviewLeaveRequest,
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(require_roles("manager", "admin")),
+):
+    return review_leave(
+        leave_id,
+        payload,
+        current_user=current_user,
+        background_tasks=background_tasks,
+    )
+
+
+
 def review_leave(
     leave_id: str,
     payload: ReviewLeaveRequest,
     current_user: dict = Depends(require_roles("manager", "admin")),
+    background_tasks: Optional[BackgroundTasks]= None,
 ):
     ensure_current_year_reset()
     leave = leaves_collection.find_one({"leaveId": leave_id})
@@ -981,6 +1003,12 @@ def review_leave(
         f"{updated_leave['employeeId']} {updated_leave['leaveType']} ({updated_leave['days']}d)",
     )
 
+    if background_tasks is not None:
+        background_tasks.add_task(
+            send_leave_decision_email,
+            updated_leave,
+            current_user.get("name", current_user["empId"]),
+        )
     target_user = users_collection.find_one({"empId": updated_leave["employeeId"]})
     return {
         "leave": serialize_leave(updated_leave),
@@ -1745,35 +1773,6 @@ def get_targeted_employees(notice: dict) -> list[dict]:
     )
 
 
-def get_notice_email_config() -> dict:
-    doc = policies_collection.find_one({"key": "notice_email_config"}, {"_id": 0})
-    if not doc:
-        return {"enabled": True, "notifyOnPriorities": ["Important", "Urgent"]}
-    return {
-        "enabled": bool(doc.get("enabled", True)),
-        "notifyOnPriorities": doc.get("notifyOnPriorities", ["Important", "Urgent"]),
-    }
-
-
-def maybe_send_notice_emails(
-    background_tasks: Optional[BackgroundTasks], notice: dict
-) -> None:
-    if background_tasks is None or not is_notice_published(notice):
-        return
-    config = get_notice_email_config()
-    if not config["enabled"]:
-        return
-    if notice.get("priority", "Normal") not in config["notifyOnPriorities"]:
-        return
-    recipients = [
-        u["email"]
-        for u in get_targeted_employees(notice)
-        if u.get("email")
-    ]
-    if recipients:
-        background_tasks.add_task(send_notice_emails, recipients, notice)
-
-
 def save_notice_attachments(uploads: list[AttachmentUpload]) -> list[dict]:
     if not uploads:
         return []
@@ -1897,6 +1896,19 @@ def serialize_notice_for_client(
     if read_count is not None:
         result["readCount"] = read_count
     return result
+
+
+def maybe_send_notice_emails(notice:dict,background_tasks: Optional[BackgroundTasks])->None:
+    if background_tasks is None or not is_notice_published(notice):
+        return
+    if notice.get("priority", "Normal") not in ("Important","Urgent"):
+        return
+    recipients=[
+        u["email"]
+        for u in get_targeted_employees(notice) if u.get("email")
+    ]
+    if recipients:
+        background_tasks.add_task(send_notice_emails,recipients, notice)
 
 
 def assert_can_manage_notice(notice: dict, current_user: dict) -> None:
@@ -2137,10 +2149,22 @@ def list_managed_notices(
 
 
 @app.post("/api/manage/notices")
-def create_managed_notice(
+def create_managed_notice_route(
     payload: NoticeCreateRequest,
     background_tasks: BackgroundTasks,
     current_user: dict = Depends(require_roles("manager", "admin")),
+):
+    return create_managed_notice(
+        payload=payload,
+        current_user=current_user,
+        background_tasks=background_tasks,
+    )
+
+
+def create_managed_notice(
+    payload: NoticeCreateRequest,
+    current_user: dict = Depends(require_roles("manager", "admin")),
+    background_tasks: Optional[BackgroundTasks]= None,
 ):
     title, message, target_teams, category = validate_notice_fields(
         payload.title,
@@ -2220,7 +2244,7 @@ def create_managed_notice(
             previous_value={"isPublished": False},
             new_value={"isPublished": True},
         )
-        maybe_send_notice_emails(background_tasks, doc)
+        maybe_send_notice_emails(doc,background_tasks)
 
     doc.pop("_id", None)
     targeted_count = len(get_targeted_employees(doc))
@@ -2228,11 +2252,25 @@ def create_managed_notice(
 
 
 @app.put("/api/manage/notices/{notice_id}")
-def update_managed_notice(
+def update_managed_notice_route(
     notice_id: str,
     payload: NoticeUpdateRequest,
     background_tasks: BackgroundTasks,
     current_user: dict = Depends(require_roles("manager", "admin")),
+):
+    return update_managed_notice(
+        notice_id=notice_id,
+        payload=payload,
+        current_user=current_user,
+        background_tasks=background_tasks,
+    )
+
+
+def update_managed_notice(
+    notice_id: str,
+    payload: NoticeUpdateRequest,
+    current_user: dict = Depends(require_roles("manager", "admin")),
+    background_tasks: Optional[BackgroundTasks]= None,
 ):
     existing = notices_collection.find_one({"noticeId": notice_id})
     if not existing:
@@ -2373,7 +2411,7 @@ def update_managed_notice(
             previous_value={"isPublished": False},
             new_value={"isPublished": True},
         )
-        maybe_send_notice_emails(background_tasks, updated)
+        maybe_send_notice_emails(updated,background_tasks)
     elif was_published and not pub_flag:
         log_audit(
             current_user["empId"],
@@ -2396,11 +2434,25 @@ def update_managed_notice(
 
 
 @app.patch("/api/manage/notices/{notice_id}/publish")
-def toggle_publish_notice(
+def toggle_publish_notice_route(
     notice_id: str,
     payload: NoticePublishRequest,
     background_tasks: BackgroundTasks,
     current_user: dict = Depends(require_roles("manager", "admin")),
+):
+    return toggle_publish_notice(
+        notice_id=notice_id,
+        payload=payload,
+        current_user=current_user,
+        background_tasks=background_tasks,
+    )
+
+
+def toggle_publish_notice(
+    notice_id: str,
+    payload: NoticePublishRequest,
+    current_user: dict = Depends(require_roles("manager", "admin")),
+    background_tasks: Optional[BackgroundTasks]=None,
 ):
     existing = notices_collection.find_one({"noticeId": notice_id})
     if not existing:
@@ -2443,7 +2495,7 @@ def toggle_publish_notice(
         new_value={"isPublished": pub_flag},
     )
     if not was_published and pub_flag:
-        maybe_send_notice_emails(background_tasks, updated)
+        maybe_send_notice_emails(updated,background_tasks)
 
     targeted_ids = {u["empId"] for u in get_targeted_employees(updated)}
     read_count = notice_reads_collection.count_documents(
@@ -2523,72 +2575,20 @@ def get_notice_read_stats(
     }
 
 
-@app.get("/api/admin/notice-settings")
-def get_admin_notice_settings(
-    current_user: dict = Depends(require_roles("admin")),
-):
-    return {"settings": get_notice_email_config()}
-
-
-@app.put("/api/admin/notice-settings")
-def update_admin_notice_settings(
-    payload: NoticeEmailSettingsRequest,
-    current_user: dict = Depends(require_roles("admin")),
-):
-    prev_config = get_notice_email_config()
-    config = {
-        "key": "notice_email_config",
-        "enabled": bool(payload.enabled),
-        "notifyOnPriorities": list(dict.fromkeys(payload.notifyOnPriorities)),
-        "updatedAt": datetime.now(timezone.utc).isoformat(),
-    }
-    policies_collection.update_one(
-        {"key": "notice_email_config"}, {"$set": config}, upsert=True
-    )
-    log_audit(
-        current_user["empId"],
-        "UPDATE_NOTICE_SETTINGS",
-        "notice_email_config",
-        f"enabled={config['enabled']}, priorities={','.join(config['notifyOnPriorities'])}",
-        previous_value=prev_config,
-        new_value={
-            "enabled": config["enabled"],
-            "notifyOnPriorities": config["notifyOnPriorities"],
-        },
-    )
-    return {
-        "settings": {
-            "enabled": config["enabled"],
-            "notifyOnPriorities": config["notifyOnPriorities"],
-        }
-    }
-
-
 # Legacy admin notice aliases kept for compatibility
 def create_notice(
     payload: NoticeCreateRequest,
     current_user: dict,
-    background_tasks: Optional[BackgroundTasks] = None,
 ):
-    return create_managed_notice(
-        payload,
-        background_tasks if background_tasks is not None else BackgroundTasks(),
-        current_user,
-    )
+    return create_managed_notice(payload, current_user)
 
 
 def update_notice_status(
     notice_id: str,
     payload: NoticeUpdateRequest,
     current_user: dict,
-    background_tasks: Optional[BackgroundTasks] = None,
 ):
-    return update_managed_notice(
-        notice_id,
-        payload,
-        background_tasks if background_tasks is not None else BackgroundTasks(),
-        current_user,
-    )
+    return update_managed_notice(notice_id, payload, current_user)
 
 
 def delete_notice(
@@ -2606,20 +2606,18 @@ def list_all_notices(current_user: dict = Depends(require_roles("admin"))):
 @app.post("/api/admin/notices")
 def create_notice_legacy(
     payload: NoticeCreateRequest,
-    background_tasks: BackgroundTasks,
     current_user: dict = Depends(require_roles("admin")),
 ):
-    return create_managed_notice(payload, background_tasks, current_user)
+    return create_managed_notice(payload, current_user)
 
 
 @app.patch("/api/admin/notices/{notice_id}")
 def update_notice_status_legacy(
     notice_id: str,
     payload: NoticeUpdateRequest,
-    background_tasks: BackgroundTasks,
     current_user: dict = Depends(require_roles("admin")),
 ):
-    return update_managed_notice(notice_id, payload, background_tasks, current_user)
+    return update_managed_notice(notice_id, payload, current_user)
 
 
 @app.delete("/api/admin/notices/{notice_id}")

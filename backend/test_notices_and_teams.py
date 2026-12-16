@@ -3,7 +3,7 @@ import re
 from copy import deepcopy
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import HTTPException
 import main
 
 
@@ -322,7 +322,6 @@ def test_scenario_5_org_wide_notice_and_date_filtering(env):
             priority="Normal",
             isPublished=True,
         ),
-        background_tasks=BackgroundTasks(),
         current_user=mgr1,
     )["notice"]
 
@@ -336,7 +335,6 @@ def test_scenario_5_org_wide_notice_and_date_filtering(env):
             publicationDate="2020-01-01",
             expiryDate="2020-01-02",
         ),
-        background_tasks=BackgroundTasks(),
         current_user=mgr1,
     )
     main.create_managed_notice(
@@ -346,7 +344,6 @@ def test_scenario_5_org_wide_notice_and_date_filtering(env):
             audienceType="organization",
             isPublished=False,
         ),
-        background_tasks=BackgroundTasks(),
         current_user=mgr1,
     )
 
@@ -387,7 +384,6 @@ def test_scenario_6_and_7_team_notice_and_multi_team_deduplication(env):
             priority="Important",
             isPublished=True,
         ),
-        background_tasks=BackgroundTasks(),
         current_user=mgr1,
     )["notice"]
 
@@ -409,7 +405,6 @@ def test_scenario_6_and_7_team_notice_and_multi_team_deduplication(env):
             targetTeams=["Project A", "Project B"],
             isPublished=True,
         ),
-        background_tasks=BackgroundTasks(),
         current_user=mgr1,
     )["notice"]
 
@@ -436,7 +431,6 @@ def test_scenario_8_membership_change_preserves_history_and_updates_visibility(e
             targetTeams=["Project A"],
             isPublished=True,
         ),
-        background_tasks=BackgroundTasks(),
         current_user=mgr1,
     )["notice"]
 
@@ -522,7 +516,6 @@ def test_scenario_9_multi_manager_and_admin_override(env):
             audienceType="organization",
             isPublished=True,
         ),
-        background_tasks=BackgroundTasks(),
         current_user=mgr1,
     )["notice"]
 
@@ -533,7 +526,6 @@ def test_scenario_9_multi_manager_and_admin_override(env):
         main.update_managed_notice(
             notice["noticeId"],
             main.NoticeUpdateRequest(title="Hijacked"),
-            background_tasks=BackgroundTasks(),
             current_user=mgr2,
         )
     assert ctx.value.status_code == 403
@@ -542,7 +534,6 @@ def test_scenario_9_multi_manager_and_admin_override(env):
     updated = main.update_managed_notice(
         notice["noticeId"],
         main.NoticeUpdateRequest(title="Updated by Admin", isPublished=False),
-        background_tasks=BackgroundTasks(),
         current_user=admin,
     )["notice"]
     assert updated["title"] == "Updated by Admin"
@@ -573,7 +564,6 @@ def test_scenario_10_urgent_read_tracking_attachments_and_audit_diffs(env):
                 )
             ],
         ),
-        background_tasks=BackgroundTasks(),
         current_user=mgr1,
     )["notice"]
 

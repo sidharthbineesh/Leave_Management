@@ -490,6 +490,18 @@ export const fetchNotices = createAsyncThunk(
     }
 );
 
+export const fetchNotifications = createAsyncThunk(
+    "leaves/fetchNotifications",
+    async (_, { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(`${API_BASE_URL}/notices`, { token });
+        } catch (err) {
+            return rejectWithValue(err.message || "Unable to load notifications.");
+        }
+    }
+);
+
 export const markNoticeAsRead = createAsyncThunk(
     "leaves/markNoticeAsRead",
     async (noticeId, { getState, rejectWithValue }) => {
@@ -632,36 +644,6 @@ export const fetchNoticeReads = createAsyncThunk(
             );
         } catch (err) {
             return rejectWithValue(err.message || "Unable to load read statistics.");
-        }
-    }
-);
-
-export const fetchNoticeSettings = createAsyncThunk(
-    "leaves/fetchNoticeSettings",
-    async (_, { getState, rejectWithValue }) => {
-        try {
-            const token = getState().leaves.token;
-            const data = await requestJson(`${API_BASE_URL}/admin/notice-settings`, { token });
-            return data.settings;
-        } catch (err) {
-            return rejectWithValue(err.message || "Unable to load notice settings.");
-        }
-    }
-);
-
-export const updateNoticeSettings = createAsyncThunk(
-    "leaves/updateNoticeSettings",
-    async (payload, { getState, rejectWithValue }) => {
-        try {
-            const token = getState().leaves.token;
-            const data = await requestJson(`${API_BASE_URL}/admin/notice-settings`, {
-                method: "PUT",
-                token,
-                body: JSON.stringify(payload),
-            });
-            return data.settings;
-        } catch (err) {
-            return rejectWithValue(err.message || "Unable to update notice settings.");
         }
     }
 );
@@ -931,6 +913,8 @@ const initialState = {
     usersError: null,
     notices: [],
     unreadNoticeCount: 0,
+    notifications: [],
+    notificationsLoading: false,
     noticeCategories: [
         "General Announcement",
         "Project Update",
@@ -944,7 +928,6 @@ const initialState = {
     adminNotices: [],
     manageTeams: [],
     noticeReadStats: null,
-    noticeSettings: { enabled: true, notifyOnPriorities: ["Important", "Urgent"] },
     noticesLoading: false,
     noticesError: null,
     auditLogs: [],
@@ -998,6 +981,8 @@ const leaveSlice = createSlice({
             state.usersError = null;
             state.notices = [];
             state.unreadNoticeCount = 0;
+            state.notifications = [];
+            state.notificationsLoading = false;
             state.adminNotices = [];
             state.manageTeams = [];
             state.noticeReadStats = null;
@@ -1327,6 +1312,18 @@ const leaveSlice = createSlice({
                 if (action.payload.categories) state.noticeCategories = action.payload.categories;
                 if (action.payload.priorities) state.noticePriorities = action.payload.priorities;
             })
+            .addCase(fetchNotifications.pending, (state) => {
+                state.notificationsLoading = true;
+            })
+            .addCase(fetchNotifications.fulfilled, (state, action) => {
+                state.notificationsLoading = false;
+                state.notifications = (action.payload.notices || []).filter(
+                    (n) => n.priority === "Important" || n.priority === "Urgent"
+                );
+            })
+            .addCase(fetchNotifications.rejected, (state) => {
+                state.notificationsLoading = false;
+            })
             .addCase(markNoticeAsRead.fulfilled, (state, action) => {
                 const { noticeId, firstReadAt } = action.payload;
                 let wasUnread = false;
@@ -1337,6 +1334,11 @@ const leaveSlice = createSlice({
                     }
                     return n;
                 });
+                state.notifications = state.notifications.map((n) =>
+                    n.noticeId === noticeId
+                        ? { ...n, isRead: true, firstReadAt: n.firstReadAt || firstReadAt }
+                        : n
+                );
                 if (wasUnread && state.unreadNoticeCount > 0) {
                     state.unreadNoticeCount -= 1;
                 }
@@ -1393,15 +1395,12 @@ const leaveSlice = createSlice({
                 state.notices = state.notices.filter(
                     (n) => n.noticeId !== action.payload
                 );
+                state.notifications = state.notifications.filter(
+                    (n) => n.noticeId !== action.payload
+                );
             })
             .addCase(fetchNoticeReads.fulfilled, (state, action) => {
                 state.noticeReadStats = action.payload;
-            })
-            .addCase(fetchNoticeSettings.fulfilled, (state, action) => {
-                if (action.payload) state.noticeSettings = action.payload;
-            })
-            .addCase(updateNoticeSettings.fulfilled, (state, action) => {
-                if (action.payload) state.noticeSettings = action.payload;
             })
             .addCase(fetchAuditLogs.pending, (state) => {
                 state.auditLoading = true;

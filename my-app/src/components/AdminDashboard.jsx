@@ -12,7 +12,6 @@ import {
     fetchDashboardSummary,
     fetchPolicy,
     fetchYearlyReport,
-    logout,
     markEmployeeLeave,
     previewLeaveDays,
     reviewLeave,
@@ -425,55 +424,34 @@ function AdminDashboard({
 
     return (
         <div className="dashboard-page">
-            <header className="dashboard-header">
-                <div>
-                    <div className="title-row">
-                        <h1>{currentUser.name}</h1>
-                        <span className="role-badge">{currentUser.role}</span>
-                    </div>
-                    <p className="subtitle">
-                        {currentUser.id} • {currentUser.email} • Leave Year {currentUser.year}
-                    </p>
-                </div>
-                <div className="header-actions">
-                    <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={approvalsLoading}
-                        onClick={() => {
-                            dispatch(fetchApprovalsOverview());
-                            dispatch(fetchPolicy());
-                            dispatch(fetchDashboardSummary());
-                            if (isAdmin) {
-                                dispatch(fetchYearlyReport(reportYear || currentUser.year));
-                                dispatch(fetchAdminUsers());
-                                dispatch(
-                                    fetchAuditLogs({
-                                        action: auditActionFilter,
-                                        actorId: auditActorFilter,
-                                    })
-                                );
-                            }
-                        }}
-                    >
-                        {approvalsLoading ? "Refreshing..." : "Refresh"}
-                    </button>
-                    <button
-                        type="button"
-                        className="btn-logout"
-                        onClick={() => dispatch(logout())}
-                    >
-                        Logout
-                    </button>
-                </div>
-            </header>
-
             <div className="admin-vscode-main">
             {dashboardSummary && effectiveAdminTab === "overview" && (
                 <section className="admin-section">
                     <div className="section-header-row">
                         <h2>{isAdmin ? "Organization Overview" : "Manager Overview"}</h2>
                         <div className="review-actions">
+                            <button
+                                type="button"
+                                className="btn-secondary btn-xs"
+                                disabled={approvalsLoading}
+                                onClick={() => {
+                                    dispatch(fetchApprovalsOverview());
+                                    dispatch(fetchPolicy());
+                                    dispatch(fetchDashboardSummary());
+                                    if (isAdmin) {
+                                        dispatch(fetchYearlyReport(reportYear || currentUser.year));
+                                        dispatch(fetchAdminUsers());
+                                        dispatch(
+                                            fetchAuditLogs({
+                                                action: auditActionFilter,
+                                                actorId: auditActorFilter,
+                                            })
+                                        );
+                                    }
+                                }}
+                            >
+                                {approvalsLoading ? "Refreshing..." : "Refresh"}
+                            </button>
                             <button
                                 type="button"
                                 className="btn-primary btn-xs"

@@ -6,9 +6,8 @@ import {
     downloadNoticeAttachment,
     fetchManageNotices,
     fetchNoticeReads,
-    fetchNoticeSettings,
+    fetchNotifications,
     updateNotice,
-    updateNoticeSettings,
     updateNoticeStatus,
 } from "../store/leaveSlice";
 
@@ -47,7 +46,6 @@ function NoticeManagement({ initialMode = "list", onModeHandled }) {
         noticeCategories,
         noticePriorities,
         noticeReadStats,
-        noticeSettings,
         noticesLoading,
         noticesError,
     } = useSelector((state) => state.leaves);
@@ -76,10 +74,7 @@ function NoticeManagement({ initialMode = "list", onModeHandled }) {
 
     useEffect(() => {
         dispatch(fetchManageNotices());
-        if (isAdmin) {
-            dispatch(fetchNoticeSettings());
-        }
-    }, [dispatch, isAdmin]);
+    }, [dispatch]);
 
     useEffect(() => {
         if (initialMode === "form") {
@@ -167,6 +162,7 @@ function NoticeManagement({ initialMode = "list", onModeHandled }) {
                 resetForm();
                 setViewMode("list");
                 dispatch(fetchManageNotices());
+                dispatch(fetchNotifications());
             }
         } else {
             const res = await dispatch(createNotice(payload));
@@ -175,6 +171,7 @@ function NoticeManagement({ initialMode = "list", onModeHandled }) {
                 resetForm();
                 setViewMode("list");
                 dispatch(fetchManageNotices());
+                dispatch(fetchNotifications());
             }
         }
     };
@@ -182,28 +179,6 @@ function NoticeManagement({ initialMode = "list", onModeHandled }) {
     const handleOpenReads = async (noticeId) => {
         await dispatch(fetchNoticeReads(noticeId));
         setReadsModalOpen(true);
-    };
-
-    const handleToggleEmailEnabled = () => {
-        dispatch(
-            updateNoticeSettings({
-                enabled: !noticeSettings.enabled,
-                notifyOnPriorities: noticeSettings.notifyOnPriorities || ["Important", "Urgent"],
-            })
-        );
-    };
-
-    const handleToggleEmailPriority = (prio) => {
-        const current = noticeSettings.notifyOnPriorities || [];
-        const next = current.includes(prio)
-            ? current.filter((p) => p !== prio)
-            : [...current, prio];
-        dispatch(
-            updateNoticeSettings({
-                enabled: Boolean(noticeSettings.enabled),
-                notifyOnPriorities: next,
-            })
-        );
     };
 
     return (
@@ -249,33 +224,6 @@ function NoticeManagement({ initialMode = "list", onModeHandled }) {
                 <p className="error-message">{localError || noticesError}</p>
             )}
             {statusMsg && <p className="success-message">{statusMsg}</p>}
-
-            {viewMode === "list" && isAdmin && (
-                <div className="notice-settings-box">
-                    <strong>Email Notification Settings</strong>
-                    <div className="notice-settings-controls">
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(noticeSettings?.enabled)}
-                                onChange={handleToggleEmailEnabled}
-                            />
-                            Enable email notifications
-                        </label>
-                        {noticePriorities.map((p) => (
-                            <label key={p}>
-                                <input
-                                    type="checkbox"
-                                    disabled={!noticeSettings?.enabled}
-                                    checked={(noticeSettings?.notifyOnPriorities || []).includes(p)}
-                                    onChange={() => handleToggleEmailPriority(p)}
-                                />
-                                {p}
-                            </label>
-                        ))}
-                    </div>
-                </div>
-            )}
 
             {viewMode === "form" && (
             <form className="policy-form notice-manage-form" onSubmit={handleSubmit}>
@@ -542,21 +490,25 @@ function NoticeManagement({ initialMode = "list", onModeHandled }) {
                                     <button
                                         type="button"
                                         className="btn-secondary btn-xs"
-                                        onClick={() =>
-                                            dispatch(
+                                        onClick={async () => {
+                                            await dispatch(
                                                 updateNoticeStatus({
                                                     noticeId: n.noticeId,
                                                     isPublished: !n.isPublished,
                                                 })
-                                            )
-                                        }
+                                            );
+                                            dispatch(fetchNotifications());
+                                        }}
                                     >
                                         {n.isPublished ? "Unpublish" : "Publish"}
                                     </button>
                                     <button
                                         type="button"
                                         className="btn-cancel-sm"
-                                        onClick={() => dispatch(deleteNotice(n.noticeId))}
+                                        onClick={async () => {
+                                            await dispatch(deleteNotice(n.noticeId));
+                                            dispatch(fetchNotifications());
+                                        }}
                                     >
                                         Delete
                                     </button>
