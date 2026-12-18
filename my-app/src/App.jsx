@@ -5,6 +5,7 @@ import Dashboard from "./components/Dashboard";
 import AdminDashboard from "./components/AdminDashboard";
 import CalendarView from "./components/CalendarView";
 import ProfileView from "./components/ProfileView";
+import ChangePasswordView from "./components/ChangePasswordView";
 import TopBar from "./components/TopBar";
 import { fetchCurrentUser, fetchNotifications } from "./store/leaveSlice";
 import "./App.css";
@@ -76,6 +77,12 @@ function App() {
     view = <CalendarView />;
   } else if (effectiveTab === "profile") {
     view = <ProfileView />;
+  } else if (effectiveTab === "change-password") {
+    view = (
+      <ChangePasswordView
+        onBack={() => goToPage(isReviewer ? "admin-overview" : "emp-overview")}
+      />
+    );
   } else if (effectiveTab === "emp-overview") {
     view = <Dashboard section="overview" onNavigate={goToPage} />;
   } else if (effectiveTab === "emp-notices") {
@@ -127,6 +134,7 @@ function App() {
     "emp-teams": "My Teams / Projects",
     calendar: "Leave Calendar",
     profile: "My Profile",
+    "change-password": "Change Password",
   };
   const pageTitle = pageTitles[effectiveTab] || "";
 

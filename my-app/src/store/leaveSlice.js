@@ -54,6 +54,24 @@ export const fetchCurrentUser = createAsyncThunk(
     }
 );
 
+export const changePassword = createAsyncThunk(
+    "leaves/changePassword",
+    async ({ currentPassword, newPassword },
+        { getState, rejectWithValue }) => {
+        try {
+            const token = getState().leaves.token;
+            return await requestJson(`${API_BASE_URL}/change-password`, {
+                method: "POST",
+                token,
+                body: JSON.stringify({ currentPassword, newPassword }),
+            });
+        }
+        catch (err) {
+            return rejectWithValue(err.message || "Unable to change password");
+        }
+    }
+);
+
 export const applyLeave = createAsyncThunk(
     "leaves/applyLeave",
     async (

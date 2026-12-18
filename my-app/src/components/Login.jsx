@@ -24,7 +24,7 @@ function Login() {
                         <input
                             id="email"
                             type="email"
-                            placeholder="john.doe@company.com"
+                            placeholder="sidharthbineesh@gmail.com"
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             required
@@ -53,7 +53,7 @@ function Login() {
                 <div className="demo-accounts">
                     <p><strong>Test Accounts</strong> (password: <code>password123</code>)</p>
                     <ul>
-                        <li><code>john.doe@company.com</code> — leaves available</li>
+                        <li><code>sidharthbineesh@gmail.com</code> — leaves available</li>
                         <li><code>jane.smith@company.com</code> — 0 sick leaves left</li>
                         <li><code>alex.carter@company.com</code> — 0 total leaves left</li>
                         <li><code>admin@company.com</code> — Admin (password: <code>admin123</code>)</li>

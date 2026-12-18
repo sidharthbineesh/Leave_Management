@@ -154,7 +154,6 @@ class AdminUserUpdateRequest(BaseModel):
     role: Optional[Literal["employee", "manager", "admin"]] = None
     team: Optional[str] = None
     isActive: Optional[bool] = None
-    password: Optional[str] = None
 
 
 class TeamCreateRequest(BaseModel):
@@ -646,6 +645,19 @@ def change_password(
         raise HTTPException(status_code=400, detail="Current password is incorrect.")
     if len(payload.newPassword.strip())<6:
         raise HTTPException(status_code=400, detail="New password must be at least 6 characters long.")
+    if payload.newPassword==payload.currentPassword:
+        raise HTTPException(status_code=400, detail="New password must be different from current password.")
+    users_collection.update_one(
+        {"empId": current_user["empId"]},
+        {"$set":{"passwordHash":hash_password(payload.newPassword)}},
+    )
+    log_audit(
+        current_user["empId"],
+        "CHANGE_PASSWORD",
+        current_user["empId"],
+        "User changed account password",
+    )
+    return{"message":"Password changed successfully."}
 
 
 def create_leave_record(
@@ -1003,13 +1015,16 @@ def review_leave(
         f"{updated_leave['employeeId']} {updated_leave['leaveType']} ({updated_leave['days']}d)",
     )
 
+    target_user = users_collection.find_one({"empId": updated_leave["employeeId"]})
     if background_tasks is not None:
+        email_leave_doc = dict(updated_leave)
+        if target_user and target_user.get("email"):
+            email_leave_doc["employeeEmail"] = target_user["email"]
         background_tasks.add_task(
             send_leave_decision_email,
-            updated_leave,
+            email_leave_doc,
             current_user.get("name", current_user["empId"]),
         )
-    target_user = users_collection.find_one({"empId": updated_leave["employeeId"]})
     return {
         "leave": serialize_leave(updated_leave),
         "employee": serialize_user(
@@ -1580,13 +1595,6 @@ def update_admin_user(
     if payload.isActive is not None:
         updates["isActive"] = bool(payload.isActive)
 
-    if payload.password:
-        if len(payload.password) < 6:
-            raise HTTPException(
-                status_code=400,
-                detail="New password must be at least 6 characters long.",
-            )
-        updates["passwordHash"] = hash_password(payload.password)
 
     if not updates:
         return {"user": serialize_admin_user(target), "teams": get_all_team_names()}
@@ -1602,10 +1610,6 @@ def update_admin_user(
     summary_fields = ", ".join(
         f"{k}={updates[k]}" for k in updates if k != "passwordHash"
     )
-    if "passwordHash" in updates:
-        summary_fields = (
-            f"{summary_fields}, passwordReset=True" if summary_fields else "passwordReset=True"
-        )
     log_audit(current_user["empId"], "UPDATE_USER", emp_id, summary_fields)
     return {"user": serialize_admin_user(updated), "teams": get_all_team_names()}
 

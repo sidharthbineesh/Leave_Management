@@ -92,6 +92,14 @@ function TopBar({ pageTitle, onNavigate }) {
                 </div>
 
                 <div className="topbar-actions" ref={containerRef}>
+                    <button
+                        type="button"
+                        className="btn-secondary btn-xs"
+                        onClick={() => onNavigate && onNavigate("change-password")}
+                    >
+                        Change Password
+                    </button>
+
                     <div className="topbar-notif-wrapper">
                         <button
                             type="button"

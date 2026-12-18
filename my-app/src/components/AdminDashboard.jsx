@@ -116,7 +116,6 @@ function AdminDashboard({
         email: "",
         role: "employee",
         team: "",
-        password: "",
     });
 
     // Admin Notices & Audit Log state
@@ -340,7 +339,6 @@ function AdminDashboard({
             email: u.email,
             role: u.role,
             team: u.team || "",
-            password: "",
         });
     };
 
@@ -353,9 +351,6 @@ function AdminDashboard({
                 role: editUserDraft.role,
                 team: editUserDraft.team,
             };
-            if (editUserDraft.password.trim()) {
-                updates.password = editUserDraft.password.trim();
-            }
             await dispatch(updateAdminUser({ empId, updates })).unwrap();
             setEditingUserId(null);
             setUserMsg(`Updated ${empId}.`);
@@ -1630,18 +1625,6 @@ function AdminDashboard({
                                                 <td>
                                                     {isEditing ? (
                                                         <div className="review-actions">
-                                                            <input
-                                                                className="table-input"
-                                                                type="password"
-                                                                placeholder="New pwd (opt)"
-                                                                value={editUserDraft.password}
-                                                                onChange={(e) =>
-                                                                    setEditUserDraft((prev) => ({
-                                                                        ...prev,
-                                                                        password: e.target.value,
-                                                                    }))
-                                                                }
-                                                            />
                                                             <button
                                                                 type="button"
                                                                 className="btn-save-sm"
